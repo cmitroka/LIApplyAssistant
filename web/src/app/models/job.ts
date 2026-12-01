@@ -15,6 +15,8 @@ export interface JobDto {
   appliedAt?: string | null;
   ignored: boolean;
   ignoredAt?: string | null;
+  rating?: number | null;
+  remote: boolean;
   createdAt?: string | null;
   rawPaste?: string | null;
 }
@@ -52,4 +54,14 @@ export interface IgnoredToggleResponse {
   jobKey: string;
   ignored: boolean;
   ignoredAt: string | null;
+}
+
+export interface RatingResponse {
+  jobKey: string;
+  rating: number | null;
+}
+
+export interface RemoteResponse {
+  jobKey: string;
+  remote: boolean;
 }

@@ -18,6 +18,8 @@ public sealed class JobRecord
     public DateTime? AppliedAt { get; set; }
     public bool Ignored { get; set; }
     public DateTime? IgnoredAt { get; set; }
+    public int? Rating { get; set; }
+    public bool Remote { get; set; }
     public string? RawPaste { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

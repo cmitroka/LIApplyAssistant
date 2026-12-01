@@ -194,6 +194,8 @@ export class PasteParseComponent {
       appliedAt: j.appliedAt,
       ignored: !!j.ignored,
       ignoredAt: j.ignoredAt,
+      rating: j.rating ?? null,
+      remote: !!j.remote,
       rawPaste: j.rawPaste,
     }));
 
@@ -233,6 +235,8 @@ export class PasteParseComponent {
       appliedAt: job.appliedAt ?? '',
       ignored: !!job.ignored,
       ignoredAt: job.ignoredAt ?? '',
+      rating: job.rating ?? null,
+      remote: !!job.remote,
       createdAt: job.createdAt ?? '',
       rawPaste: job.rawPaste ?? '',
     };

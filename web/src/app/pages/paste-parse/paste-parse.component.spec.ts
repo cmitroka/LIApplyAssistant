@@ -217,6 +217,8 @@ describe('PasteParseComponent', () => {
         jobKey: 'designer-northstar-austin',
         jobTitle: 'Designer',
         company: 'Northstar',
+        remote: false,
+        rating: null,
       }),
     ]);
     expect(req.request.body.jobs[0].id).toBeUndefined();

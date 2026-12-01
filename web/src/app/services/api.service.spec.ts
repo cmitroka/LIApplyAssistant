@@ -54,6 +54,7 @@ describe('ApiService', () => {
         viewed: false,
         applied: false,
         ignored: false,
+        remote: false,
         isTopApplicant: false,
         postedDateText: '2026-01-01',
         compensationText: '100,000 - 120,000',
@@ -93,6 +94,25 @@ describe('ApiService', () => {
     const ignoredReq = http.expectOne('http://127.0.0.1:5088/api/jobs/A%2FB/ignored/toggle');
     expect(ignoredReq.request.method).toBe('POST');
     ignoredReq.flush({ jobKey: 'A/B', ignored: true, ignoredAt: '2026-11-26T00:00:00.000Z' });
+  });
+
+  it('posts rating and remote updates for a job key', () => {
+    service.setRating('ABC', 8).subscribe();
+    const ratingReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC/rating');
+    expect(ratingReq.request.method).toBe('POST');
+    expect(ratingReq.request.body).toEqual({ rating: 8 });
+    ratingReq.flush({ jobKey: 'ABC', rating: 8 });
+
+    service.setRating('ABC', null).subscribe();
+    const clearReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC/rating');
+    expect(clearReq.request.body).toEqual({ rating: null });
+    clearReq.flush({ jobKey: 'ABC', rating: null });
+
+    service.setRemote('A/B', true).subscribe();
+    const remoteReq = http.expectOne('http://127.0.0.1:5088/api/jobs/A%2FB/remote');
+    expect(remoteReq.request.method).toBe('POST');
+    expect(remoteReq.request.body).toEqual({ remote: true });
+    remoteReq.flush({ jobKey: 'A/B', remote: true });
   });
 });
 
