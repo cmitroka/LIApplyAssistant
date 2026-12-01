@@ -10,18 +10,22 @@ Shared SQLite job store (Azure Files) with a SQL relay API. Primary UI is the **
 4. Review/edit rows in the preview grid, check the ones to keep, click **Add row** to insert.
 5. Duplicates (same JobKey) are skipped; a modal reports how many were added vs skipped.
 
-## Shared SQLite on Azure
+## Shared SQLite on Azure (`cjm-apply-rg`)
 
-| Piece                      | Value                        |
-| -------------------------- | ---------------------------- |
-| Storage account            | `cjmpipelinefiles`           |
-| File share                 | `pipeline-data`              |
-| DB file                    | `cjm-apply.db`               |
-| Path inside Container Apps | `/mnt/pipeline/cjm-apply.db` |
+| Piece            | Value                                  |
+| ---------------- | -------------------------------------- |
+| Resource group   | `cjm-apply-rg`                         |
+| Storage account  | `cjmapplydata`                         |
+| File share       | `apply-data`                           |
+| DB file          | `cjm-apply.db`                         |
+| Path in container| `/mnt/apply/cjm-apply.db`              |
+| ACR              | `cjmapplyacr`                          |
+| API host         | Azure Container Instances (`deploy.ps1`) |
+| SPA              | Served from the API container (same origin); SWA `cjm-apply-web` is optional HTTPS front |
 
-Schema: `Sql/CreateSqlite.sql`. Local copy lives under `Data/cjm-apply.db`.
+Provision: `infra/provision.ps1`. Schema: `Sql/CreateSqlite.sql`. Local copy: `Data/cjm-apply.db`.
 
-**Important:** SQLite on a file share needs a **single writer replica** (`maxReplicas: 1`) for the API container.
+**Important:** SQLite on a file share needs a **single writer** (one ACI instance).
 
 ## API (`CjmApplyApi`)
 
@@ -48,10 +52,13 @@ $env:CJM_APPLY_API_KEY = "dev-key"
 dotnet run --no-launch-profile --urls http://127.0.0.1:5088
 ```
 
-Deploy (Docker build context is the **repo root** so `CjmApply.Core` is included):
+Deploy to `cjm-apply-rg` (Docker build context is the **repo root**; image includes the Angular SPA):
 
 ```powershell
-cd C:\Users\chris\Projects\CjmApplyAssistant\CjmApplyApi
+cd C:\Users\chris\Projects\CjmApplyAssistant\infra
+.\provision.ps1   # once
+
+cd ..\CjmApplyApi
 .\deploy.ps1 -ApiKey "pick-a-long-secret"
 ```
 

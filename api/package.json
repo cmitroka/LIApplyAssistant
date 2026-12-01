@@ -1,0 +1,9 @@
+{
+  "name": "cjm-apply-swa-api",
+  "version": "1.0.0",
+  "description": "HTTPS proxy from Static Web Apps to the ACI HTTP API",
+  "main": "proxy/index.js",
+  "engines": {
+    "node": ">=18"
+  }
+}

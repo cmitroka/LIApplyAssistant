@@ -4,8 +4,10 @@
 **/*.user
 **/*.suo
 
-# Not needed for the API image
-web/
+web/node_modules/
+web/dist/
+web/.angular/
+
 .git/
 .vs/
 .idea/
@@ -13,6 +15,7 @@ web/
 Sql/
 Samples/
 ParseProbe/
+infra/
 *.md
 *.db
 *.db-shm

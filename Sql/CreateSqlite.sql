@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS Jobs (
     AppliedAt         TEXT NULL,
     Ignored           INTEGER NOT NULL DEFAULT 0,
     IgnoredAt         TEXT NULL,
+    Rating            INTEGER NULL,
+    Remote            INTEGER NOT NULL DEFAULT 0,
     RawPaste          TEXT NULL,
     CreatedAt         TEXT NOT NULL,
     UpdatedAt         TEXT NOT NULL

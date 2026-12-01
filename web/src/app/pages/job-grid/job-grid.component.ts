@@ -9,12 +9,15 @@ type SortKey =
   | 'viewed'
   | 'postedDateText'
   | 'isTopApplicant'
-  | 'compensationText'
+  | 'rating'
+  | 'remote'
   | 'applied'
   | 'appliedAt'
   | 'ignored'
   | 'ignoredAt'
   | 'age';
+
+const RATING_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 type FilterMode = 'explore' | 'all';
 
@@ -33,8 +36,9 @@ export class JobGridComponent implements OnInit {
   readonly togglingKey = signal<string | null>(null);
   readonly sortKey = signal<SortKey>('age');
   readonly sortAsc = signal(false);
-  readonly filterMode = signal<FilterMode>('explore');
+  readonly filterMode = signal<FilterMode>('all');
   readonly nowMs = signal(Date.now());
+  readonly ratingOptions = RATING_OPTIONS;
 
   readonly exploreCount = computed(
     () => this.jobs().filter((j) => !j.applied && !j.ignored).length,
@@ -78,6 +82,8 @@ export class JobGridComponent implements OnInit {
             isTopApplicant: !!j.isTopApplicant,
             applied: !!j.applied,
             ignored: !!j.ignored,
+            remote: !!j.remote,
+            rating: j.rating ?? null,
           })),
         );
         this.loading.set(false);
@@ -119,6 +125,16 @@ export class JobGridComponent implements OnInit {
     const days = Math.floor(hours / 24);
     const remHours = hours % 24;
     return remHours === 0 ? `${days}d` : `${days}d ${remHours}h`;
+  }
+
+  onAppliedChange(job: JobDto, checked: boolean): void {
+    if (!!job.applied === checked) return;
+    this.toggleApplied(job);
+  }
+
+  onIgnoredChange(job: JobDto, checked: boolean): void {
+    if (!!job.ignored === checked) return;
+    this.toggleIgnored(job);
   }
 
   toggleApplied(job: JobDto): void {
@@ -169,6 +185,50 @@ export class JobGridComponent implements OnInit {
     });
   }
 
+  setRemote(job: JobDto, remote: boolean): void {
+    const key = job.jobKey?.trim();
+    if (!key || this.togglingKey() || job.remote === remote) return;
+
+    this.togglingKey.set(key);
+    this.error.set(null);
+    this.api.setRemote(key, remote).subscribe({
+      next: (res) => {
+        this.jobs.update((rows) =>
+          rows.map((row) => (row.jobKey === res.jobKey ? { ...row, remote: res.remote } : row)),
+        );
+        this.togglingKey.set(null);
+      },
+      error: (err) => {
+        this.togglingKey.set(null);
+        this.error.set(this.errorMessage(err, 'Could not update Remote.'));
+      },
+    });
+  }
+
+  setRating(job: JobDto, raw: string): void {
+    const key = job.jobKey?.trim();
+    if (!key || this.togglingKey()) return;
+
+    const rating = raw.trim() === '' ? null : Number(raw);
+    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) return;
+    if ((job.rating ?? null) === rating) return;
+
+    this.togglingKey.set(key);
+    this.error.set(null);
+    this.api.setRating(key, rating).subscribe({
+      next: (res) => {
+        this.jobs.update((rows) =>
+          rows.map((row) => (row.jobKey === res.jobKey ? { ...row, rating: res.rating } : row)),
+        );
+        this.togglingKey.set(null);
+      },
+      error: (err) => {
+        this.togglingKey.set(null);
+        this.error.set(this.errorMessage(err, 'Could not update Rating.'));
+      },
+    });
+  }
+
   private compare(a: JobDto, b: JobDto, key: SortKey): number {
     const av = this.sortValue(a, key);
     const bv = this.sortValue(b, key);
@@ -188,6 +248,10 @@ export class JobGridComponent implements OnInit {
         return job.applied ? 1 : 0;
       case 'ignored':
         return job.ignored ? 1 : 0;
+      case 'remote':
+        return job.remote ? 1 : 0;
+      case 'rating':
+        return job.rating ?? 0;
       case 'appliedAt':
         return job.appliedAt ? Date.parse(job.appliedAt) || 0 : 0;
       case 'ignoredAt':
@@ -202,8 +266,6 @@ export class JobGridComponent implements OnInit {
         return job.location ?? '';
       case 'postedDateText':
         return job.postedDateText ?? '';
-      case 'compensationText':
-        return job.compensationText ?? '';
       default:
         return '';
     }

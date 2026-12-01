@@ -7,9 +7,7 @@
         <span>JOB GRID</span>
       </nav>
       <h1>Job Grid</h1>
-      <p class="lede">
-        Explore jobs that are not applied and not ignored. Toggle Applied / Ignored as you work.
-      </p>
+      <p class="lede">Review saved jobs. Use Remote, Applied, and Ignore checkboxes as you work.</p>
     </div>
     <button type="button" class="btn btn--ghost" (click)="reload()" [disabled]="loading()">
       {{ loading() ? 'Refreshing…' : 'Refresh' }}
@@ -106,8 +104,13 @@
                 </button>
               </th>
               <th>
-                <button type="button" class="sort-btn" (click)="sortBy('compensationText')">
-                  Compensation{{ sortIndicator('compensationText') }}
+                <button type="button" class="sort-btn" (click)="sortBy('remote')">
+                  Remote{{ sortIndicator('remote') }}
+                </button>
+              </th>
+              <th>
+                <button type="button" class="sort-btn" (click)="sortBy('rating')">
+                  Rating{{ sortIndicator('rating') }}
                 </button>
               </th>
               <th>
@@ -117,7 +120,7 @@
               </th>
               <th>
                 <button type="button" class="sort-btn" (click)="sortBy('ignored')">
-                  Ignored{{ sortIndicator('ignored') }}
+                  Ignore{{ sortIndicator('ignored') }}
                 </button>
               </th>
             </tr>
@@ -147,34 +150,54 @@
                 </td>
                 <td>{{ job.postedDateText || '—' }}</td>
                 <td>{{ job.isTopApplicant ? 'Yes' : 'No' }}</td>
-                <td>{{ job.compensationText || '—' }}</td>
-                <td class="col-flag">
-                  <button
-                    type="button"
-                    class="btn btn--compact"
-                    [class.btn--primary]="job.applied"
-                    [class.btn--ghost]="!job.applied"
+                <td class="col-check">
+                  <input
+                    type="checkbox"
+                    class="flag-check"
+                    [id]="'remote-' + job.jobKey"
+                    [checked]="!!job.remote"
                     [disabled]="togglingKey() === job.jobKey"
-                    (click)="toggleApplied(job)"
-                    [attr.aria-pressed]="job.applied"
-                    [title]="job.appliedAt ? 'Applied at ' + job.appliedAt : 'Not applied'"
-                  >
-                    {{ job.applied ? 'Applied' : 'Mark applied' }}
-                  </button>
+                    (change)="setRemote(job, $any($event.target).checked)"
+                    [attr.aria-label]="'Remote for ' + (job.jobTitle || 'job')"
+                  />
                 </td>
-                <td class="col-flag">
-                  <button
-                    type="button"
-                    class="btn btn--compact"
-                    [class.btn--muted]="job.ignored"
-                    [class.btn--ghost]="!job.ignored"
+                <td class="col-rating">
+                  <label class="sr-only" [attr.for]="'rating-' + job.jobKey">Rating</label>
+                  <select
+                    class="rating-select"
+                    [id]="'rating-' + job.jobKey"
                     [disabled]="togglingKey() === job.jobKey"
-                    (click)="toggleIgnored(job)"
-                    [attr.aria-pressed]="job.ignored"
-                    [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"
+                    (change)="setRating(job, $any($event.target).value)"
                   >
-                    {{ job.ignored ? 'Ignored' : 'Ignore' }}
-                  </button>
+                    <option value="" [selected]="job.rating === null">—</option>
+                    @for (n of ratingOptions; track n) {
+                      <option [value]="n" [selected]="job.rating === n">{{ n }}</option>
+                    }
+                  </select>
+                </td>
+                <td class="col-check">
+                  <input
+                    type="checkbox"
+                    class="flag-check"
+                    [id]="'applied-' + job.jobKey"
+                    [checked]="!!job.applied"
+                    [disabled]="togglingKey() === job.jobKey"
+                    (change)="onAppliedChange(job, $any($event.target).checked)"
+                    [attr.aria-label]="'Applied for ' + (job.jobTitle || 'job')"
+                    [title]="job.appliedAt ? 'Applied at ' + job.appliedAt : 'Not applied'"
+                  />
+                </td>
+                <td class="col-check">
+                  <input
+                    type="checkbox"
+                    class="flag-check"
+                    [id]="'ignore-' + job.jobKey"
+                    [checked]="!!job.ignored"
+                    [disabled]="togglingKey() === job.jobKey"
+                    (change)="onIgnoredChange(job, $any($event.target).checked)"
+                    [attr.aria-label]="'Ignore ' + (job.jobTitle || 'job')"
+                    [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"
+                  />
                 </td>
               </tr>
             }

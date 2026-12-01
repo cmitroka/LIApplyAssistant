@@ -23,6 +23,8 @@ describe('JobGridComponent', () => {
       compensationText: null,
       applied: false,
       ignored: false,
+      remote: true,
+      rating: null,
       createdAt: new Date(Date.now() - 90 * 60_000).toISOString(),
     },
     {
@@ -38,6 +40,8 @@ describe('JobGridComponent', () => {
       applied: true,
       appliedAt: '2026-11-20T12:00:00.000Z',
       ignored: false,
+      remote: false,
+      rating: 9,
       createdAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
     },
     {
@@ -53,6 +57,8 @@ describe('JobGridComponent', () => {
       applied: false,
       ignored: true,
       ignoredAt: '2026-11-21T12:00:00.000Z',
+      remote: false,
+      rating: 3,
       createdAt: new Date(Date.now() - 30_000).toISOString(),
     },
   ];
@@ -79,20 +85,22 @@ describe('JobGridComponent', () => {
     fixture.detectChanges();
   }
 
-  it('loads saved jobs and defaults to the explore filter', () => {
+  it('loads saved jobs and defaults to the All filter', () => {
     flushJobs();
     const element: HTMLElement = fixture.nativeElement;
 
     expect(element.querySelector('h1')?.textContent).toContain('Job Grid');
-    expect(element.textContent).toContain('Explore jobs that are not applied and not ignored');
+    expect(element.textContent).toContain('Review saved jobs');
     expect(element.textContent).toContain('1 to explore');
+    expect(component.filterMode()).toBe('all');
     expect(element.textContent).toContain('Director - AI-First Development');
-    expect(element.textContent).not.toContain('Applied Role');
-    expect(element.textContent).not.toContain('Ignored Role');
-    expect(element.querySelector('.view-link')?.getAttribute('href')).toBe(
-      'https://www.linkedin.com/jobs/view/4494672646/',
+    expect(element.textContent).toContain('Applied Role');
+    expect(element.textContent).toContain('Ignored Role');
+    const links = Array.from(element.querySelectorAll('.view-link')).map((a) =>
+      a.getAttribute('href'),
     );
-    expect(element.querySelector('.view-link')?.textContent?.trim()).toBe('View');
+    expect(links).toContain('https://www.linkedin.com/jobs/view/4494672646/');
+    expect(links).toContain('https://www.linkedin.com/jobs/view/1/');
   });
 
   it('shows an empty-database message when nothing is saved', () => {
@@ -105,12 +113,14 @@ describe('JobGridComponent', () => {
 
   it('shows a filter-empty message when explore has no remaining jobs', () => {
     flushJobs([sampleJobs[1], sampleJobs[2]]);
+    component.setFilter('explore');
+    fixture.detectChanges();
     const element: HTMLElement = fixture.nativeElement;
 
     expect(element.textContent).toContain('No jobs match this filter');
   });
 
-  it('switches to All and back to To explore', () => {
+  it('switches to To explore and back to All', () => {
     flushJobs();
     const buttons = Array.from(
       fixture.nativeElement.querySelectorAll('.toolbar .btn'),
@@ -118,16 +128,18 @@ describe('JobGridComponent', () => {
     const allBtn = buttons.find((b) => b.textContent?.includes('All'));
     const exploreBtn = buttons.find((b) => b.textContent?.includes('To explore'));
 
-    allBtn?.click();
-    fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Applied Role');
-    expect(fixture.nativeElement.textContent).toContain('Ignored Role');
     expect(component.filterMode()).toBe('all');
+    expect(fixture.nativeElement.textContent).toContain('Applied Role');
 
     exploreBtn?.click();
     fixture.detectChanges();
     expect(component.filterMode()).toBe('explore');
     expect(fixture.nativeElement.textContent).not.toContain('Applied Role');
+
+    allBtn?.click();
+    fixture.detectChanges();
+    expect(component.filterMode()).toBe('all');
+    expect(fixture.nativeElement.textContent).toContain('Ignored Role');
   });
 
   it('sorts by job title when the header is clicked', () => {
@@ -235,8 +247,11 @@ describe('JobGridComponent', () => {
       '',
     ]);
 
-    component.sortBy('compensationText');
-    expect(component.sortedJobs()[0].compensationText).toBe('$100K/yr');
+    component.sortBy('remote');
+    expect(component.sortedJobs()[0].remote).toBeTrue();
+
+    component.sortBy('rating');
+    expect(component.sortedJobs()[0].rating).toBe(9);
 
     component.sortBy('appliedAt');
     expect(component.sortedJobs()[0].jobKey).toBe('JOB2');
@@ -306,6 +321,75 @@ describe('JobGridComponent', () => {
 
     expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.ignored).toBeTrue();
     expect(component.exploreCount()).toBe(0);
+  });
+
+  it('shows Rating and checkbox columns and hides Compensation', () => {
+    flushJobs();
+    const element: HTMLElement = fixture.nativeElement;
+    const headers = Array.from(element.querySelectorAll('th')).map((th) =>
+      th.textContent?.replace(/\s+/g, ' ').trim(),
+    );
+
+    expect(headers.some((h) => h?.includes('Remote'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Rating'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Applied'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Ignore'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Compensation'))).toBeFalse();
+    expect(element.querySelector('.rating-select')).not.toBeNull();
+    expect(element.querySelector('#remote-JOB1')).not.toBeNull();
+    expect(element.querySelector('#applied-JOB1')).not.toBeNull();
+    expect(element.querySelector('#ignore-JOB1')).not.toBeNull();
+  });
+
+  it('renders Remote, Applied, and Ignore as checkboxes with saved state', () => {
+    flushJobs();
+    const element: HTMLElement = fixture.nativeElement;
+
+    const remote = element.querySelector('#remote-JOB1') as HTMLInputElement | null;
+    const applied = element.querySelector('#applied-JOB2') as HTMLInputElement | null;
+    const ignored = element.querySelector('#ignore-JOB3') as HTMLInputElement | null;
+
+    expect(remote?.type).toBe('checkbox');
+    expect(remote?.checked).toBeTrue();
+    expect(applied?.type).toBe('checkbox');
+    expect(applied?.checked).toBeTrue();
+    expect(ignored?.type).toBe('checkbox');
+    expect(ignored?.checked).toBeTrue();
+  });
+
+  it('shows the saved rating in the dropdown', () => {
+    flushJobs();
+
+    const select = fixture.nativeElement.querySelector('#rating-JOB2') as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    expect(select!.value).toBe('9');
+  });
+
+  it('updates Remote for a row', () => {
+    flushJobs();
+    const exploreJob = component.jobs().find((j) => j.jobKey === 'JOB1')!;
+    expect(exploreJob.remote).toBeTrue();
+    component.setRemote(exploreJob, false);
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/remote');
+    expect(req.request.body).toEqual({ remote: false });
+    req.flush({ jobKey: 'JOB1', remote: false });
+    fixture.detectChanges();
+
+    expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.remote).toBeFalse();
+  });
+
+  it('updates Rating for a row', () => {
+    flushJobs();
+    const exploreJob = component.jobs().find((j) => j.jobKey === 'JOB1')!;
+    component.setRating(exploreJob, '7');
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/rating');
+    expect(req.request.body).toEqual({ rating: 7 });
+    req.flush({ jobKey: 'JOB1', rating: 7 });
+    fixture.detectChanges();
+
+    expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.rating).toBe(7);
   });
 
   it('surfaces load errors from the API', () => {

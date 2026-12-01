@@ -9,6 +9,8 @@ import {
   JobDto,
   JobsListResponse,
   ParseResponse,
+  RatingResponse,
+  RemoteResponse,
 } from '../models/job';
 
 @Injectable({ providedIn: 'root' })
@@ -51,6 +53,22 @@ export class ApiService {
     return this.http.post<IgnoredToggleResponse>(
       `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/ignored/toggle`,
       {},
+      { headers: this.headers() },
+    );
+  }
+
+  setRating(jobKey: string, rating: number | null): Observable<RatingResponse> {
+    return this.http.post<RatingResponse>(
+      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/rating`,
+      { rating },
+      { headers: this.headers() },
+    );
+  }
+
+  setRemote(jobKey: string, remote: boolean): Observable<RemoteResponse> {
+    return this.http.post<RemoteResponse>(
+      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/remote`,
+      { remote },
       { headers: this.headers() },
     );
   }
