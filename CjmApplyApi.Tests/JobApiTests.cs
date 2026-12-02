@@ -55,6 +55,10 @@ public class JobApiTests : IAsyncLifetime
             remote = true,
             applyCount = 42,
             jobDescription = "Build things.\nShip often.",
+            postedDateText = "4 hours ago",
+            resumeUsed = "Chris_Mitroka_Resume.pdf",
+            jobTitle = "Staff Engineer",
+            location = "Remote — US",
         });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -67,6 +71,11 @@ public class JobApiTests : IAsyncLifetime
         Assert.False(job.Applied);
         Assert.Equal("Build things.\nShip often.", job.JobDescription);
         Assert.False(string.IsNullOrWhiteSpace(job.JobDescriptionCapturedAt));
+        Assert.Equal("4 hours ago", job.PostedDateText);
+        Assert.Equal(DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd"), job.PostedDate);
+        Assert.Equal("Chris_Mitroka_Resume.pdf", job.ResumeUsed);
+        Assert.Equal("Staff Engineer", job.JobTitle);
+        Assert.Equal("Remote — US", job.Location);
 
         var clearRating = await Client.PostAsJsonAsync("/api/jobs/1001", new { rating = (int?)null });
         Assert.Equal(HttpStatusCode.OK, clearRating.StatusCode);
@@ -76,6 +85,13 @@ public class JobApiTests : IAsyncLifetime
         Assert.True(cleared.Remote);
         Assert.Equal(42, cleared.ApplyCount);
         Assert.Equal("Build things.\nShip often.", cleared.JobDescription);
+        Assert.Equal("Chris_Mitroka_Resume.pdf", cleared.ResumeUsed);
+
+        var clearResume = await Client.PostAsJsonAsync("/api/jobs/1001", new { resumeUsed = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, clearResume.StatusCode);
+        var clearedResume = await clearResume.Content.ReadFromJsonAsync<JobDto>();
+        Assert.NotNull(clearedResume);
+        Assert.Null(clearedResume!.ResumeUsed);
     }
 
     [Fact]

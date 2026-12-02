@@ -10,6 +10,11 @@ web/node_modules/
 web/dist/
 web/.angular/
 
+## Chrome extension
+extension/node_modules/
+extension/dist/
+extension/artifacts/
+
 ## Local scratch
 ParseProbe/
 Samples/_card*.html

@@ -179,7 +179,7 @@
 }
 
 .col-link {
-  width: 4.75rem;
+  width: 5.75rem;
   white-space: nowrap;
 }
 
@@ -204,17 +204,8 @@
 }
 
 .col-apply-count {
-  width: 4.25rem;
+  width: 3.5rem;
   white-space: nowrap;
-}
-
-.apply-count-input {
-  width: 3.75rem;
-  padding: 0.15rem 0.3rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  font: inherit;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -241,6 +232,26 @@
 .col-rating {
   white-space: nowrap;
   width: 3.5rem;
+}
+
+.col-resume {
+  width: 3rem;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.resume-label {
+  display: inline-block;
+  max-width: 2.4rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: clip;
+  vertical-align: middle;
 }
 
 .rating-select {

@@ -141,16 +141,68 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             return Results.BadRequest(new { error = "jobDescription must be a string or null" });
     }
 
+    var hasPostedDateText = request.PostedDateText.ValueKind is not JsonValueKind.Undefined;
+    string? postedDateText = null;
+    if (hasPostedDateText)
+    {
+        if (request.PostedDateText.ValueKind == JsonValueKind.Null)
+            postedDateText = null;
+        else if (request.PostedDateText.ValueKind == JsonValueKind.String)
+            postedDateText = request.PostedDateText.GetString();
+        else
+            return Results.BadRequest(new { error = "postedDateText must be a string or null" });
+    }
+
+    var hasResumeUsed = request.ResumeUsed.ValueKind is not JsonValueKind.Undefined;
+    string? resumeUsed = null;
+    if (hasResumeUsed)
+    {
+        if (request.ResumeUsed.ValueKind == JsonValueKind.Null)
+            resumeUsed = null;
+        else if (request.ResumeUsed.ValueKind == JsonValueKind.String)
+            resumeUsed = request.ResumeUsed.GetString();
+        else
+            return Results.BadRequest(new { error = "resumeUsed must be a string or null" });
+    }
+
+    var hasJobTitle = request.JobTitle.ValueKind is not JsonValueKind.Undefined;
+    string? jobTitle = null;
+    if (hasJobTitle)
+    {
+        if (request.JobTitle.ValueKind == JsonValueKind.Null)
+            jobTitle = null;
+        else if (request.JobTitle.ValueKind == JsonValueKind.String)
+            jobTitle = request.JobTitle.GetString();
+        else
+            return Results.BadRequest(new { error = "jobTitle must be a string or null" });
+    }
+
+    var hasLocation = request.Location.ValueKind is not JsonValueKind.Undefined;
+    string? location = null;
+    if (hasLocation)
+    {
+        if (request.Location.ValueKind == JsonValueKind.Null)
+            location = null;
+        else if (request.Location.ValueKind == JsonValueKind.String)
+            location = request.Location.GetString();
+        else
+            return Results.BadRequest(new { error = "location must be a string or null" });
+    }
+
     if (request.Applied is null &&
         request.Ignored is null &&
         request.Remote is null &&
         request.ApplyCount is null &&
         !hasRating &&
-        !hasJobDescription)
+        !hasJobDescription &&
+        !hasPostedDateText &&
+        !hasResumeUsed &&
+        !hasJobTitle &&
+        !hasLocation)
     {
         return Results.BadRequest(new
         {
-            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription is required"
+            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription, postedDateText, resumeUsed, jobTitle, location is required"
         });
     }
 
@@ -164,7 +216,15 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
         hasRating,
         rating,
         hasJobDescription,
-        jobDescription);
+        jobDescription,
+        hasPostedDateText,
+        postedDateText,
+        hasResumeUsed,
+        resumeUsed,
+        hasJobTitle,
+        jobTitle,
+        hasLocation,
+        location);
 
     return updated is null
         ? Results.NotFound(new { error = "job not found" })

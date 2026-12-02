@@ -119,6 +119,11 @@
                 </button>
               </th>
               <th>
+                <button type="button" class="sort-btn" (click)="sortBy('resumeUsed')">
+                  Resume{{ sortIndicator('resumeUsed') }}
+                </button>
+              </th>
+              <th>
                 <button type="button" class="sort-btn" (click)="sortBy('applied')">
                   Applied{{ sortIndicator('applied') }}
                 </button>
@@ -160,8 +165,9 @@
                         <svg
                           class="desc-icon"
                           viewBox="0 0 16 16"
-                          width="14"
+                          width="28"
                           height="14"
+                          preserveAspectRatio="none"
                           aria-hidden="true"
                           focusable="false"
                         >
@@ -174,21 +180,8 @@
                     }
                   </div>
                 </td>
-                <td class="col-apply-count">
-                  <label class="sr-only" [attr.for]="'apply-count-' + job.linkedInJobId"
-                    >Apply count</label
-                  >
-                  <input
-                    type="number"
-                    class="apply-count-input"
-                    [id]="'apply-count-' + job.linkedInJobId"
-                    min="0"
-                    step="1"
-                    inputmode="numeric"
-                    [disabled]="togglingKey() === job.linkedInJobId"
-                    [value]="job.applyCount || 0"
-                    (change)="setApplyCount(job, $any($event.target).value)"
-                  />
+                <td class="col-apply-count" [attr.title]="'Apply clicks: ' + job.applyCount">
+                  {{ job.applyCount }}
                 </td>
                 <td>{{ job.company || '—' }}</td>
                 <td>{{ job.location || '—' }}</td>
@@ -221,6 +214,16 @@
                       <option [value]="n" [selected]="job.rating === n">{{ n }}</option>
                     }
                   </select>
+                </td>
+                <td class="col-resume">
+                  <span
+                    class="resume-label"
+                    [attr.title]="job.resumeUsed || ''"
+                    [attr.aria-label]="
+                      job.resumeUsed ? 'Resume ' + job.resumeUsed : 'No resume recorded'
+                    "
+                    >{{ resumeLabel(job) }}</span
+                  >
                 </td>
                 <td class="col-check">
                   <input

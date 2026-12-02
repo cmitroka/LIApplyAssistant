@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using CjmApply.Core.Parsing;
 using Microsoft.Data.Sqlite;
 
 namespace CjmApplyApi;
@@ -51,7 +52,15 @@ public static partial class JobStore
         bool hasRating,
         int? rating,
         bool hasJobDescription,
-        string? jobDescription)
+        string? jobDescription,
+        bool hasPostedDateText = false,
+        string? postedDateText = null,
+        bool hasResumeUsed = false,
+        string? resumeUsed = null,
+        bool hasJobTitle = false,
+        string? jobTitle = null,
+        bool hasLocation = false,
+        string? location = null)
     {
         await using var connection = new SqliteConnection($"Data Source={dbPath}");
         await connection.OpenAsync();
@@ -115,6 +124,42 @@ public static partial class JobStore
             write.Parameters.AddWithValue(
                 "@JobDescriptionCapturedAt",
                 string.IsNullOrWhiteSpace(jobDescription) ? DBNull.Value : now);
+        }
+
+        if (hasPostedDateText)
+        {
+            sets.Add("PostedDateText = @PostedDateText");
+            sets.Add("PostedDate = @PostedDate");
+            var trimmed = string.IsNullOrWhiteSpace(postedDateText) ? null : postedDateText.Trim();
+            var resolved = LinkedInPasteParser.TryResolveRelativeDate(trimmed, DateTime.Today);
+            write.Parameters.AddWithValue("@PostedDateText", (object?)trimmed ?? DBNull.Value);
+            write.Parameters.AddWithValue(
+                "@PostedDate",
+                resolved is null ? DBNull.Value : resolved.Value.ToString("yyyy-MM-dd"));
+        }
+
+        if (hasResumeUsed)
+        {
+            sets.Add("ResumeUsed = @ResumeUsed");
+            write.Parameters.AddWithValue(
+                "@ResumeUsed",
+                string.IsNullOrWhiteSpace(resumeUsed) ? DBNull.Value : resumeUsed.Trim());
+        }
+
+        if (hasJobTitle)
+        {
+            sets.Add("JobTitle = @JobTitle");
+            write.Parameters.AddWithValue(
+                "@JobTitle",
+                string.IsNullOrWhiteSpace(jobTitle) ? DBNull.Value : jobTitle.Trim());
+        }
+
+        if (hasLocation)
+        {
+            sets.Add("Location = @Location");
+            write.Parameters.AddWithValue(
+                "@Location",
+                string.IsNullOrWhiteSpace(location) ? DBNull.Value : location.Trim());
         }
 
         write.CommandText = $"""
@@ -666,4 +711,8 @@ public sealed class JobUpdateRequest
     public int? ApplyCount { get; set; }
     public JsonElement Rating { get; set; }
     public JsonElement JobDescription { get; set; }
+    public JsonElement PostedDateText { get; set; }
+    public JsonElement ResumeUsed { get; set; }
+    public JsonElement JobTitle { get; set; }
+    public JsonElement Location { get; set; }
 }

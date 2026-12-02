@@ -344,29 +344,37 @@ describe('JobGridComponent', () => {
     expect(headers.some((h) => h?.includes('Remote'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Apps'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Rating'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Resume'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Applied'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Ignore'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Compensation'))).toBeFalse();
     expect(element.querySelector('.rating-select')).not.toBeNull();
-    expect(element.querySelector('#apply-count-JOB1')).not.toBeNull();
-    expect((element.querySelector('#apply-count-JOB1') as HTMLInputElement).value).toBe('2');
+    const appsValues = Array.from(element.querySelectorAll('.col-apply-count')).map((td) =>
+      td.textContent?.trim(),
+    );
+    expect(appsValues).toContain('2');
+    expect(element.querySelector('input.apply-count-input')).toBeNull();
+    expect(element.querySelector('.resume-label')).not.toBeNull();
     expect(element.querySelector('#remote-JOB1')).not.toBeNull();
     expect(element.querySelector('#applied-JOB1')).not.toBeNull();
     expect(element.querySelector('#ignore-JOB1')).not.toBeNull();
   });
 
-  it('updates Apply count from the number input', () => {
+  it('shows a 3-character read-only Resume label with full title', () => {
     flushJobs();
-    const job = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
-    component.setApplyCount(job, '147');
-
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
-    expect(req.request.method).toBe('POST');
-    expect(req.request.body).toEqual({ applyCount: 147 });
-    req.flush({ ...job, applyCount: 147 });
+    component.jobs.update((rows) =>
+      rows.map((row) =>
+        row.linkedInJobId === 'JOB1' ? { ...row, resumeUsed: 'Chris_Mitroka_Resume.pdf' } : row,
+      ),
+    );
     fixture.detectChanges();
 
-    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.applyCount).toBe(147);
+    const labels = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('.resume-label'),
+    ) as HTMLElement[];
+    const labeled = labels.find((el) => el.getAttribute('title') === 'Chris_Mitroka_Resume.pdf');
+    expect(labeled).not.toBeNull();
+    expect(labeled!.textContent?.trim()).toBe('Chr');
   });
 
   it('renders Remote, Applied, and Ignore as checkboxes with saved state', () => {
