@@ -3,6 +3,8 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
+  DeleteBatchResponse,
+  DeleteJobResponse,
   ImportResponse,
   JobDto,
   JobsListResponse,
@@ -48,6 +50,20 @@ export class ApiService {
     return this.http.post<JobDto>(
       `${this.baseUrl}/api/jobs/${encodeURIComponent(linkedInJobId)}`,
       patch,
+      { headers: this.headers() },
+    );
+  }
+
+  deleteJob(linkedInJobId: string): Observable<DeleteJobResponse> {
+    return this.http.delete<DeleteJobResponse>(
+      `${this.baseUrl}/api/jobs/${encodeURIComponent(linkedInJobId)}`,
+      { headers: this.headers() },
+    );
+  }
+
+  deleteImportBatch(importBatchId: number): Observable<DeleteBatchResponse> {
+    return this.http.delete<DeleteBatchResponse>(
+      `${this.baseUrl}/api/jobs/batch/${importBatchId}`,
       { headers: this.headers() },
     );
   }

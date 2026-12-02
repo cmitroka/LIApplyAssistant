@@ -69,8 +69,20 @@ describe('ApiService', () => {
 
     const req = http.expectOne('http://127.0.0.1:5088/api/jobs/import');
     expect(req.request.body).toEqual({ jobs });
-    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, errors: [] });
+    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, importBatchId: 3, errors: [] });
     expect(added).toBe(1);
+  });
+
+  it('deletes a job and an import batch', () => {
+    service.deleteJob('ABC').subscribe();
+    const one = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC');
+    expect(one.request.method).toBe('DELETE');
+    one.flush({ deleted: true, linkedInJobId: 'ABC' });
+
+    service.deleteImportBatch(9).subscribe();
+    const batch = http.expectOne('http://127.0.0.1:5088/api/jobs/batch/9');
+    expect(batch.request.method).toBe('DELETE');
+    batch.flush({ deleted: 4, importBatchId: 9 });
   });
 
   it('lists saved jobs from /api/jobs', () => {

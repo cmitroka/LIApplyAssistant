@@ -36,7 +36,7 @@ If Chrome blocks a host, add it under `host_permissions` in `manifest.json` and 
 On `https://www.linkedin.com/jobs/...`:
 
 1. **Import jobs from this page** (`Alt+Shift+A`, or the popup button) — sends page HTML to `POST /api/parse`, then upserts via `POST /api/jobs/import` (keyed by `linkedInJobId`; never clears `applied=true`).
-2. **Save open job description** (`Alt+Shift+S`, or the popup button) — reads the open details panel and `POST /api/jobs/{linkedInJobId}` with `jobDescription`. If the job is missing, toast: import first.
+2. **Save open job description** (`Alt+Shift+S`, or the popup button) — reads the open details panel and `POST /api/jobs/{linkedInJobId}` with `jobDescription`. If the job is missing, creates it from the open panel (title/company/description) then saves — useful for related jobs past the exact-match banner.
 
 Remap shortcuts at `chrome://extensions/shortcuts`. After **Reload** on `chrome://extensions`, Chrome often leaves shortcuts blank until you assign them there (suggested keys only apply on first install).
 

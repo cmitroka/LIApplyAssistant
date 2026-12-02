@@ -22,6 +22,10 @@ export interface JobDto {
   jobDescriptionCapturedAt?: string | null;
   createdAt?: string | null;
   rawPaste?: string | null;
+  /** Header capture from Save open job description (for Apps/posted debugging). */
+  rawPasteJd?: string | null;
+  /** Monotonic id assigned on Import Jobs; shared by every job in that import. */
+  importBatchId?: number | null;
 }
 
 export interface PreviewJob extends JobDto {
@@ -40,7 +44,18 @@ export interface ImportResponse {
   updated: number;
   skipped: number;
   total: number;
+  importBatchId: number;
   errors: { linkedInJobId?: string; jobTitle?: string; error: string }[];
+}
+
+export interface DeleteJobResponse {
+  deleted: boolean;
+  linkedInJobId: string;
+}
+
+export interface DeleteBatchResponse {
+  deleted: number;
+  importBatchId: number;
 }
 
 export interface JobsListResponse {
@@ -60,4 +75,6 @@ export interface JobUpdateRequest {
   resumeUsed?: string | null;
   jobTitle?: string | null;
   location?: string | null;
+  rawPaste?: string | null;
+  rawPasteJd?: string | null;
 }

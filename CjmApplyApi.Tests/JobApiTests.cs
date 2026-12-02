@@ -59,6 +59,7 @@ public class JobApiTests : IAsyncLifetime
             resumeUsed = "Chris_Mitroka_Resume.pdf",
             jobTitle = "Staff Engineer",
             location = "Remote — US",
+            rawPasteJd = "applyCount=1\npostedDateText=4 hours ago\n---\n1 person clicked apply",
         });
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -76,6 +77,7 @@ public class JobApiTests : IAsyncLifetime
         Assert.Equal("Chris_Mitroka_Resume.pdf", job.ResumeUsed);
         Assert.Equal("Staff Engineer", job.JobTitle);
         Assert.Equal("Remote — US", job.Location);
+        Assert.Equal("applyCount=1\npostedDateText=4 hours ago\n---\n1 person clicked apply", job.RawPasteJd);
 
         var clearRating = await Client.PostAsJsonAsync("/api/jobs/1001", new { rating = (int?)null });
         Assert.Equal(HttpStatusCode.OK, clearRating.StatusCode);
@@ -139,6 +141,7 @@ public class JobApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         var firstBody = await first.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(1, firstBody.GetProperty("added").GetInt32());
+        Assert.Equal(1, firstBody.GetProperty("importBatchId").GetInt32());
 
         var second = await Client.PostAsJsonAsync("/api/jobs/import", new
         {
@@ -160,6 +163,7 @@ public class JobApiTests : IAsyncLifetime
         var secondBody = await second.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(0, secondBody.GetProperty("added").GetInt32());
         Assert.Equal(1, secondBody.GetProperty("updated").GetInt32());
+        Assert.Equal(2, secondBody.GetProperty("importBatchId").GetInt32());
 
         var job = await Client.GetFromJsonAsync<JobDto>("/api/jobs/3003");
         Assert.NotNull(job);
@@ -167,6 +171,45 @@ public class JobApiTests : IAsyncLifetime
         Assert.Equal("Senior Engineer", job.JobTitle);
         Assert.True(job.Remote);
         Assert.Equal(12, job.ApplyCount);
+        Assert.Equal(2, job.ImportBatchId);
+    }
+
+    [Fact]
+    public async Task Delete_RemovesSingleJob_AndBatchDeletesSharedImport()
+    {
+        var batchA = await Client.PostAsJsonAsync("/api/jobs/import", new
+        {
+            jobs = new[]
+            {
+                new { linkedInJobId = "4001", jobTitle = "One", company = "Acme", applied = false },
+                new { linkedInJobId = "4002", jobTitle = "Two", company = "Acme", applied = false },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, batchA.StatusCode);
+        var batchABody = await batchA.Content.ReadFromJsonAsync<JsonElement>();
+        var batchId = batchABody.GetProperty("importBatchId").GetInt32();
+
+        var batchB = await Client.PostAsJsonAsync("/api/jobs/import", new
+        {
+            jobs = new[]
+            {
+                new { linkedInJobId = "4003", jobTitle = "Three", company = "Acme", applied = false },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, batchB.StatusCode);
+
+        var deleteOne = await Client.DeleteAsync("/api/jobs/4001");
+        Assert.Equal(HttpStatusCode.OK, deleteOne.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/jobs/4001")).StatusCode);
+
+        var deleteBatch = await Client.DeleteAsync($"/api/jobs/batch/{batchId}");
+        Assert.Equal(HttpStatusCode.OK, deleteBatch.StatusCode);
+        var deletedBody = await deleteBatch.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, deletedBody.GetProperty("deleted").GetInt32());
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.GetAsync("/api/jobs/4002")).StatusCode);
+        var survivor = await Client.GetFromJsonAsync<JobDto>("/api/jobs/4003");
+        Assert.Equal("Three", survivor!.JobTitle);
     }
 
     private HttpClient Client => _client ?? throw new InvalidOperationException("Client not initialized");
@@ -232,7 +275,9 @@ public class JobStoreUpsertTests
             using var insertDoc = JsonDocument.Parse(JsonSerializer.Serialize(insert));
             using var updateDoc = JsonDocument.Parse(JsonSerializer.Serialize(update));
             Assert.Equal(1, insertDoc.RootElement.GetProperty("added").GetInt32());
+            Assert.Equal(1, insertDoc.RootElement.GetProperty("importBatchId").GetInt32());
             Assert.Equal(1, updateDoc.RootElement.GetProperty("updated").GetInt32());
+            Assert.Equal(2, updateDoc.RootElement.GetProperty("importBatchId").GetInt32());
 
             var job = await JobStore.GetAsync(dbPath, "55");
             Assert.NotNull(job);
@@ -240,6 +285,7 @@ public class JobStoreUpsertTests
             Assert.Equal("Lead Designer", job.JobTitle);
             Assert.True(job.Remote);
             Assert.Equal(9, job.ApplyCount);
+            Assert.Equal(2, job.ImportBatchId);
         }
         finally
         {

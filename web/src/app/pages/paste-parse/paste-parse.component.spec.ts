@@ -224,7 +224,7 @@ describe('PasteParseComponent', () => {
     ]);
     expect(req.request.body.jobs[0].id).toBeUndefined();
     expect(req.request.body.jobs[0].selected).toBeUndefined();
-    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, errors: [] });
+    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, importBatchId: 7, errors: [] });
 
     expect(component.saving()).toBeFalse();
     expect(component.importResult()).toEqual({
@@ -232,6 +232,7 @@ describe('PasteParseComponent', () => {
       updated: 0,
       skipped: 0,
       total: 1,
+      importBatchId: 7,
       errors: [],
     });
 

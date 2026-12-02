@@ -1,7 +1,12 @@
 import type { ExtensionRequest, ExtensionResponse } from './types';
 
 const TOAST_MS = 3000;
+const TOAST_MS_LONG = 14000;
 const MIN_DESCRIPTION_CHARS = 200;
+
+/** LinkedIn injects this when the exact-match list is exhausted and related jobs begin. */
+const END_OF_EXACT_MATCHES_RE =
+  /We found more results related to your search that may not be exact matches,?\s*but could still be a great fit\.?/i;
 
 function isLinkedInJobsPage(): boolean {
   try {
@@ -43,8 +48,88 @@ function stripShowMoreLess(text: string): string {
     .trim();
 }
 
-function capturePageHtml(): string {
-  return document.documentElement.outerHTML;
+/**
+ * First text node of the exact-match banner, ignoring script/style payloads.
+ * The match can be split across nodes ("…exact matches," / "but could still…").
+ */
+function findEndOfExactMatchesTextNode(root: Node): Text | null {
+  const doc = root.ownerDocument ?? document;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest('script, style, noscript, template')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let combined = '';
+  const nodes: { node: Text; start: number }[] = [];
+  let current = walker.nextNode();
+  while (current) {
+    const text = (current.textContent ?? '').replace(/\s+/g, ' ');
+    nodes.push({ node: current as Text, start: combined.length });
+    combined += text;
+    if (combined.length > 40 && END_OF_EXACT_MATCHES_RE.test(combined)) break;
+    current = walker.nextNode();
+  }
+
+  const match = END_OF_EXACT_MATCHES_RE.exec(combined);
+  if (!match) return null;
+
+  let cut: Text | null = null;
+  for (const entry of nodes) {
+    if (entry.start <= match.index) cut = entry.node;
+    else break;
+  }
+  return cut;
+}
+
+/** Drop the banner node and every node that follows it in document order. */
+function removeNodeAndFollowing(start: Node): void {
+  let current: Node | null = start;
+  let removeCurrent = true;
+  while (current) {
+    const parent: ParentNode | null = current.parentNode;
+    if (!parent) break;
+    let sibling = current.nextSibling;
+    while (sibling) {
+      const next = sibling.nextSibling;
+      parent.removeChild(sibling);
+      sibling = next;
+    }
+    if (removeCurrent) parent.removeChild(current);
+    removeCurrent = false;
+    if (parent instanceof Element && (parent.tagName === 'BODY' || parent.tagName === 'HTML')) {
+      break;
+    }
+    current = parent;
+  }
+}
+
+/**
+ * Page HTML for import. When LinkedIn inserts the related-results banner,
+ * the banner and everything after it (related cards, later markup) is omitted.
+ */
+function capturePageHtml(): { html: string; endOfExactMatches: boolean } {
+  const clone = document.documentElement.cloneNode(true) as HTMLElement;
+  const banner = findEndOfExactMatchesTextNode(clone);
+  if (banner) {
+    removeNodeAndFollowing(banner);
+  }
+
+  let html = clone.outerHTML;
+  let endOfExactMatches = banner != null;
+  if (!endOfExactMatches) {
+    const inline = END_OF_EXACT_MATCHES_RE.exec(html);
+    if (inline && inline.index >= 0) {
+      html = html.slice(0, inline.index);
+      endOfExactMatches = true;
+    }
+  }
+
+  return { html, endOfExactMatches };
 }
 
 function queryFirst(root: ParentNode, selectors: string[]): Element | null {
@@ -184,14 +269,31 @@ function bestDescriptionText(root: ParentNode): { text: string | null; length: n
 }
 
 function findTopCard(root: Element): Element {
-  return (
+  const known =
     queryFirst(root, [
       '.job-details-jobs-unified-top-card',
       '.jobs-unified-top-card',
       '.jobs-details-top-card',
+      '.top-card-layout',
       '.job-view-layout .jobs-details__main-content',
-    ]) ?? root
-  );
+    ]);
+  if (known) return known;
+
+  // Hashed LinkedIn classes: climb from an apply-count leaf to a compact header.
+  for (const el of Array.from(root.querySelectorAll('span, p'))) {
+    if (el.children.length > 0) continue;
+    const label = normalizeText(el.textContent);
+    if (!label || !APPLY_COUNT_RE.test(label)) continue;
+    let node: Element = el;
+    for (let i = 0; i < 6; i++) {
+      const parent: Element | null = node.parentElement;
+      if (!parent || parent === root) break;
+      node = parent;
+    }
+    return node;
+  }
+
+  return root;
 }
 
 function elementText(el: Element | null | undefined): string {
@@ -200,51 +302,53 @@ function elementText(el: Element | null | undefined): string {
   return normalizeText(raw) ?? '';
 }
 
-/** Prefer click-stats labels; allow exact "N applicants" only on leaf nodes. */
-const CLICKED_APPLY_EXACT_RE =
-  /^(?:over\s+)?(\d+)\s+(?:person|people)\s+clicked\s+apply$/i;
-const CLICKED_APPLY_LOOSE_RE =
-  /\b(?:over\s+)?(\d+)\s+(?:person|people)\s+clicked\s+apply\b/i;
-const APPLICANTS_EXACT_RE = /^(?:over\s+)?(\d+)\s+applicants?$/i;
+/**
+ * Header apply signals only:
+ * - "N person/people clicked apply"
+ * - "N applicants" / "Over N applicants"
+ * "Over N" always stores N+1 (LinkedIn's lower bound).
+ */
+const APPLY_COUNT_RE =
+  /^(?:(over)\s+)?(\d+)\s+(?:(?:person|people)\s+clicked\s+apply|applicants?)$/i;
 
 function parseClickedApplyCount(text: string): number | null {
-  const match = text.match(CLICKED_APPLY_EXACT_RE) ?? text.match(CLICKED_APPLY_LOOSE_RE);
-  if (!match?.[1]) return null;
-  const n = Number.parseInt(match[1], 10);
-  return Number.isFinite(n) ? n : null;
-}
-
-function parseApplicantsExact(text: string): number | null {
-  const match = text.match(APPLICANTS_EXACT_RE);
-  if (!match?.[1]) return null;
-  const n = Number.parseInt(match[1], 10);
-  return Number.isFinite(n) ? n : null;
+  const match = text.trim().match(APPLY_COUNT_RE);
+  if (!match?.[2]) return null;
+  const n = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(n)) return null;
+  return match[1] ? n + 1 : n;
 }
 
 /**
- * LinkedIn's newer UI uses hashed class names, so CSS top-card selectors often
- * miss. Find the leaf label that literally says "N person(s) clicked apply"
- * (or exact "N applicants").
+ * Apply clicks for the *open* job only. Stay inside the details header —
+ * never scan the left rail / document (that caused wrong Apps values).
  */
-function extractApplyCount(scope: ParentNode): number | null {
-  let applicantsFallback: number | null = null;
-  const nodes = scope.querySelectorAll('span, p, li');
-  for (const el of Array.from(nodes)) {
-    if (el.children.length > 0) continue;
-    const label = normalizeText(el.textContent);
-    if (!label || label.length > 60) continue;
+function extractApplyCountFromHeader(
+  topCard: Element,
+  tertiary: Element | null,
+  primary: Element | null,
+): number | null {
+  const scopes = [tertiary, primary, topCard].filter(
+    (el): el is Element => el != null,
+  );
 
-    const clicked = parseClickedApplyCount(label);
-    if (clicked != null) return clicked;
+  for (const scope of scopes) {
+    for (const el of Array.from(scope.querySelectorAll('span, p'))) {
+      if (el.children.length > 0) continue;
+      const label = normalizeText(el.textContent);
+      if (!label || label.length > 80) continue;
+      const n = parseClickedApplyCount(label);
+      if (n != null) return n;
+    }
 
-    if (applicantsFallback == null) {
-      applicantsFallback = parseApplicantsExact(label);
+    // "City · 4 hours ago · 1 person clicked apply"
+    for (const part of elementText(scope).split(/[·•|\n]+/)) {
+      const n = parseClickedApplyCount(part);
+      if (n != null) return n;
     }
   }
 
-  const fromText = parseClickedApplyCount(elementText(scope as Element));
-  if (fromText != null) return fromText;
-  return applicantsFallback;
+  return null;
 }
 
 /** Posted / clicks / remote from the open job details header. */
@@ -252,6 +356,7 @@ function extractOpenJobMeta(root: Element): {
   postedDateText: string | null;
   applyCount: number | null;
   remote: boolean | null;
+  rawPasteJd: string;
 } {
   const topCard = findTopCard(root);
   const tertiary = queryFirst(topCard, [
@@ -266,12 +371,11 @@ function extractOpenJobMeta(root: Element): {
     '[class*="primary-description"]',
   ]);
 
-  // Prefer compact header slices; fall back to top-card / details preface.
+  // Prefer compact header slices only (not left-rail / full page).
   const headerBits = [
     elementText(tertiary),
     elementText(primary),
     elementText(topCard).slice(0, 1200),
-    elementText(root).slice(0, 1500),
   ].filter((s) => s.length > 0);
   const text = headerBits.join('\n');
 
@@ -280,10 +384,7 @@ function extractOpenJobMeta(root: Element): {
   );
   const postedDateText = postedMatch?.[1]?.trim() ?? null;
 
-  // Prefer details panel; only then document (still "clicked apply" only).
-  const applyCount =
-    extractApplyCount(root) ??
-    (root !== document.body ? extractApplyCount(document.body) : null);
+  const applyCount = extractApplyCountFromHeader(topCard, tertiary, primary);
 
   let remote: boolean | null = null;
   const insightNodes = topCard.querySelectorAll(
@@ -312,10 +413,19 @@ function extractOpenJobMeta(root: Element): {
     if (locLine) remote = true;
   }
 
+  const rawPasteJd = [
+    `applyCount=${applyCount ?? 'null'}`,
+    `postedDateText=${postedDateText ?? 'null'}`,
+    `remote=${remote ?? 'null'}`,
+    '---',
+    text.slice(0, 2000),
+  ].join('\n');
+
   return {
     postedDateText,
     applyCount,
     remote,
+    rawPasteJd,
   };
 }
 
@@ -327,6 +437,7 @@ function captureOpenJobDescription(): {
   postedDateText: string | null;
   applyCount: number | null;
   remote: boolean | null;
+  rawPasteJd: string | null;
   error?: string;
 } {
   const empty = {
@@ -337,6 +448,7 @@ function captureOpenJobDescription(): {
     postedDateText: null as string | null,
     applyCount: null as number | null,
     remote: null as boolean | null,
+    rawPasteJd: null as string | null,
   };
 
   if (!isLinkedInJobsPage()) {
@@ -391,6 +503,7 @@ function captureOpenJobDescription(): {
     postedDateText: meta.postedDateText,
     applyCount: meta.applyCount,
     remote: meta.remote,
+    rawPasteJd: meta.rawPasteJd,
   };
 }
 
@@ -398,6 +511,7 @@ function showToast(message: string, ok: boolean): void {
   const existing = document.getElementById('jobgrid-toast');
   if (existing) existing.remove();
 
+  const long = message.length > 120 || message.includes('\n');
   const toast = document.createElement('div');
   toast.id = 'jobgrid-toast';
   toast.textContent = message;
@@ -407,7 +521,7 @@ function showToast(message: string, ok: boolean): void {
     right: '16px',
     bottom: '16px',
     zIndex: '2147483647',
-    maxWidth: '360px',
+    maxWidth: long ? '440px' : '360px',
     padding: '10px 14px',
     borderRadius: '10px',
     font: '600 13px/1.35 Segoe UI, system-ui, sans-serif',
@@ -418,7 +532,7 @@ function showToast(message: string, ok: boolean): void {
     pointerEvents: 'none',
   });
   document.documentElement.appendChild(toast);
-  window.setTimeout(() => toast.remove(), TOAST_MS);
+  window.setTimeout(() => toast.remove(), long ? TOAST_MS_LONG : TOAST_MS);
 }
 
 function matchesShortcut(
@@ -476,11 +590,11 @@ chrome.runtime.onMessage.addListener(
             sendResponse({ ok: false, error: 'Not a LinkedIn jobs page.' });
             return;
           }
-          const html = capturePageHtml();
+          const captured = capturePageHtml();
           sendResponse({
             ok: true,
             message: 'Captured page HTML.',
-            detail: { html },
+            detail: captured,
           });
           return;
         }

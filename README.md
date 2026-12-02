@@ -33,10 +33,12 @@ Provision: `infra/provision.ps1`. Schema: `Sql/CreateSqlite.sql`. Local copy: `D
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                        | Liveness + DB path                                                                                                        |
 | `POST /api/parse`                        | Body `{ "text": "..." }` → `{ jobs, count, source }` (`html` or `text`)                                                   |
-| `POST /api/jobs/import`                  | Body `{ "jobs": [ ... ] }` → `{ added, updated, skipped, errors, total }` (upsert by `linkedInJobId`)                     |
+| `POST /api/jobs/import`                  | Body `{ "jobs": [ ... ] }` → `{ added, updated, skipped, errors, total, importBatchId }` (upsert by `linkedInJobId`)      |
 | `GET /api/jobs`                          | List saved jobs (`?take=500`), includes `jobDescription`                                                                  |
 | `GET /api/jobs/{linkedInJobId}`          | Single job (404 if missing)                                                                                               |
 | `POST /api/jobs/{linkedInJobId}`         | Partial update (`applied`, `ignored`, `remote`, `rating`, `applyCount`, `jobDescription`)                                 |
+| `DELETE /api/jobs/{linkedInJobId}`       | Delete one job                                                                                                            |
+| `DELETE /api/jobs/batch/{importBatchId}` | Delete every job from that import batch                                                                                   |
 | `POST /api/sql`                          | Universal SQL relay `{ "sql", "parameters" }`                                                                             |
 | Auth                                     | Header `X-Api-Key` or `Authorization: Bearer …` (`CJM_APPLY_API_KEY`); empty key = open (local only — avoid with the SPA) |
 

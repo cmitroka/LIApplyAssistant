@@ -26,6 +26,7 @@ describe('JobGridComponent', () => {
       remote: true,
       rating: null,
       applyCount: 2,
+      importBatchId: 1,
       createdAt: new Date(Date.now() - 90 * 60_000).toISOString(),
     },
     {
@@ -44,6 +45,7 @@ describe('JobGridComponent', () => {
       remote: false,
       rating: 9,
       applyCount: 0,
+      importBatchId: 2,
       createdAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
     },
     {
@@ -62,6 +64,7 @@ describe('JobGridComponent', () => {
       remote: false,
       rating: 3,
       applyCount: 1,
+      importBatchId: 1,
       createdAt: new Date(Date.now() - 30_000).toISOString(),
     },
   ];
@@ -96,6 +99,9 @@ describe('JobGridComponent', () => {
     expect(element.textContent).toContain('Review saved jobs');
     expect(element.textContent).toContain('1 to explore');
     expect(component.filterMode()).toBe('all');
+    expect(component.sortKey()).toBe('rating');
+    expect(component.sortAsc()).toBeFalse();
+    expect(component.sortedJobs().map((j) => j.linkedInJobId)).toEqual(['JOB2', 'JOB3', 'JOB1']);
     expect(element.textContent).toContain('Director - AI-First Development');
     expect(element.textContent).toContain('Applied Role');
     expect(element.textContent).toContain('Ignored Role');
@@ -334,7 +340,7 @@ describe('JobGridComponent', () => {
     expect(component.exploreCount()).toBe(0);
   });
 
-  it('shows Rating, Apps, and checkbox columns and hides Compensation', () => {
+  it('shows Rating, Apps, Batch, and checkbox columns and hides Compensation', () => {
     flushJobs();
     const element: HTMLElement = fixture.nativeElement;
     const headers = Array.from(element.querySelectorAll('th')).map((th) =>
@@ -343,10 +349,12 @@ describe('JobGridComponent', () => {
 
     expect(headers.some((h) => h?.includes('Remote'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Apps'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Batch'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Rating'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Resume'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Applied'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Ignore'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Del'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Compensation'))).toBeFalse();
     expect(element.querySelector('.rating-select')).not.toBeNull();
     const appsValues = Array.from(element.querySelectorAll('.col-apply-count')).map((td) =>
@@ -426,6 +434,33 @@ describe('JobGridComponent', () => {
     fixture.detectChanges();
 
     expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.rating).toBe(7);
+  });
+
+  it('deletes a single job after confirm', () => {
+    flushJobs();
+    spyOn(globalThis, 'confirm').and.returnValue(true);
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
+    component.deleteJob(exploreJob);
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
+    expect(req.request.method).toBe('DELETE');
+    req.flush({ deleted: true, linkedInJobId: 'JOB1' });
+    fixture.detectChanges();
+
+    expect(component.jobs().some((j) => j.linkedInJobId === 'JOB1')).toBeFalse();
+  });
+
+  it('deletes an import batch after confirm', () => {
+    flushJobs();
+    spyOn(globalThis, 'confirm').and.returnValue(true);
+    component.deleteBatch(1);
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/batch/1');
+    expect(req.request.method).toBe('DELETE');
+    req.flush({ deleted: 2, importBatchId: 1 });
+    fixture.detectChanges();
+
+    expect(component.jobs().map((j) => j.linkedInJobId)).toEqual(['JOB2']);
   });
 
   it('surfaces load errors from the API', () => {

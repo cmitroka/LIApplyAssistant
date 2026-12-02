@@ -99,6 +99,11 @@
                 </button>
               </th>
               <th>
+                <button type="button" class="sort-btn" (click)="sortBy('importBatchId')">
+                  Batch{{ sortIndicator('importBatchId') }}
+                </button>
+              </th>
+              <th>
                 <button type="button" class="sort-btn" (click)="sortBy('postedDateText')">
                   Posted{{ sortIndicator('postedDateText') }}
                 </button>
@@ -133,6 +138,7 @@
                   Ignore{{ sortIndicator('ignored') }}
                 </button>
               </th>
+              <th class="col-actions">Del</th>
             </tr>
           </thead>
           <tbody>
@@ -187,6 +193,22 @@
                 <td>{{ job.location || '—' }}</td>
                 <td class="col-age" [attr.title]="job.createdAt || ''">
                   {{ ageLabel(job) }}
+                </td>
+                <td class="col-batch">
+                  @if (job.importBatchId) {
+                    <button
+                      type="button"
+                      class="batch-btn"
+                      [disabled]="togglingKey() !== null"
+                      (click)="deleteBatch(job.importBatchId)"
+                      [attr.title]="'Delete all jobs in batch ' + job.importBatchId"
+                      [attr.aria-label]="'Delete import batch ' + job.importBatchId"
+                    >
+                      {{ job.importBatchId }}
+                    </button>
+                  } @else {
+                    —
+                  }
                 </td>
                 <td>{{ job.postedDateText || '—' }}</td>
                 <td>{{ job.isTopApplicant ? 'Yes' : 'No' }}</td>
@@ -248,6 +270,18 @@
                     [attr.aria-label]="'Ignore ' + (job.jobTitle || 'job')"
                     [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"
                   />
+                </td>
+                <td class="col-actions">
+                  <button
+                    type="button"
+                    class="delete-btn"
+                    [disabled]="togglingKey() !== null"
+                    (click)="deleteJob(job)"
+                    [attr.aria-label]="'Delete ' + (job.jobTitle || 'job')"
+                    title="Delete this job"
+                  >
+                    ×
+                  </button>
                 </td>
               </tr>
             }

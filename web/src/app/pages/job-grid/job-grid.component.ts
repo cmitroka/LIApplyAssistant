@@ -17,7 +17,8 @@ type SortKey =
   | 'appliedAt'
   | 'ignored'
   | 'ignoredAt'
-  | 'age';
+  | 'age'
+  | 'importBatchId';
 
 const RATING_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
@@ -36,7 +37,7 @@ export class JobGridComponent implements OnInit {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly togglingKey = signal<string | null>(null);
-  readonly sortKey = signal<SortKey>('age');
+  readonly sortKey = signal<SortKey>('rating');
   readonly sortAsc = signal(false);
   readonly filterMode = signal<FilterMode>('all');
   readonly nowMs = signal(Date.now());
@@ -87,6 +88,7 @@ export class JobGridComponent implements OnInit {
             remote: !!j.remote,
             rating: j.rating ?? null,
             applyCount: Number(j.applyCount) || 0,
+            importBatchId: j.importBatchId ?? null,
           })),
         );
         this.loading.set(false);
@@ -167,6 +169,51 @@ export class JobGridComponent implements OnInit {
     return value.length <= 3 ? value : value.slice(0, 3);
   }
 
+  deleteJob(job: JobDto): void {
+    const id = job.linkedInJobId?.trim();
+    if (!id || this.togglingKey()) return;
+    const label = job.jobTitle?.trim() || id;
+    if (!globalThis.confirm(`Delete “${label}”?`)) return;
+
+    this.togglingKey.set(id);
+    this.error.set(null);
+    this.api.deleteJob(id).subscribe({
+      next: () => {
+        this.jobs.update((rows) => rows.filter((row) => row.linkedInJobId !== id));
+        this.togglingKey.set(null);
+      },
+      error: (err) => {
+        this.togglingKey.set(null);
+        this.error.set(this.errorMessage(err, 'Could not delete job.'));
+      },
+    });
+  }
+
+  deleteBatch(importBatchId: number | null | undefined): void {
+    if (importBatchId == null || importBatchId < 1 || this.togglingKey()) return;
+    const count = this.jobs().filter((j) => j.importBatchId === importBatchId).length;
+    if (
+      !globalThis.confirm(
+        `Delete import batch ${importBatchId} (${count} job${count === 1 ? '' : 's'})?`,
+      )
+    ) {
+      return;
+    }
+
+    this.togglingKey.set(`batch:${importBatchId}`);
+    this.error.set(null);
+    this.api.deleteImportBatch(importBatchId).subscribe({
+      next: () => {
+        this.jobs.update((rows) => rows.filter((row) => row.importBatchId !== importBatchId));
+        this.togglingKey.set(null);
+      },
+      error: (err) => {
+        this.togglingKey.set(null);
+        this.error.set(this.errorMessage(err, 'Could not delete import batch.'));
+      },
+    });
+  }
+
   private patchJob(job: JobDto, patch: JobUpdateRequest, fallbackError: string): void {
     const id = job.linkedInJobId?.trim();
     if (!id || this.togglingKey()) return;
@@ -237,6 +284,8 @@ export class JobGridComponent implements OnInit {
         return job.ignoredAt ? Date.parse(job.ignoredAt) || 0 : 0;
       case 'age':
         return job.createdAt ? Date.parse(job.createdAt) || 0 : 0;
+      case 'importBatchId':
+        return job.importBatchId ?? 0;
       case 'jobTitle':
         return job.jobTitle ?? '';
       case 'company':

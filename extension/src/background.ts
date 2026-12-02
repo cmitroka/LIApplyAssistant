@@ -72,8 +72,19 @@ async function notifyPage(
 
 function formatImportMessage(result: ImportResponse): string {
   const totalTouched = result.added + result.updated;
-  return `Imported ${totalTouched} jobs (${result.added} new)`;
+  return `Imported ${totalTouched} jobs (${result.added} new) · batch ${result.importBatchId}`;
 }
+
+const END_OF_EXACT_MATCHES_TOAST = [
+  'END OF EXACT MATCH JOBS',
+  '',
+  'LinkedIn is showing its “more results related to your search that may not be exact matches…” banner.',
+  '',
+  'That means you have reached the end of the exact-match job list for this search.',
+  'Jobs below that banner were not imported. Later pages are related matches, not exact fits for the filters you used.',
+  '',
+  'Stop paging for more exact jobs. Treat this import as the last exact-match batch.',
+].join('\n');
 
 async function handleImportPageJobs(tab: chrome.tabs.Tab): Promise<ExtensionResponse> {
   if (!isLinkedInJobsUrl(tab.url)) {
@@ -81,7 +92,10 @@ async function handleImportPageJobs(tab: chrome.tabs.Tab): Promise<ExtensionResp
   }
 
   const settings = await loadSettings();
-  const capture = await sendToTab<{ html: string }>(tab.id!, { type: 'IMPORT_PAGE_JOBS' });
+  const capture = await sendToTab<{ html: string; endOfExactMatches?: boolean }>(
+    tab.id!,
+    { type: 'IMPORT_PAGE_JOBS' },
+  );
   if (!capture.ok) return capture;
 
   const html = capture.detail?.html ?? '';
@@ -89,8 +103,17 @@ async function handleImportPageJobs(tab: chrome.tabs.Tab): Promise<ExtensionResp
     return { ok: false, error: 'Content script returned empty HTML.' };
   }
 
+  const endOfExactMatches = !!capture.detail?.endOfExactMatches;
+
   const parsed = await parseHtml(settings, html);
   if (!parsed.jobs?.length) {
+    if (endOfExactMatches) {
+      return {
+        ok: true,
+        message: END_OF_EXACT_MATCHES_TOAST,
+        detail: { endOfExactMatches: true, imported: false },
+      };
+    }
     return {
       ok: false,
       error: 'Parser found no jobs with a LinkedIn job id on this page.',
@@ -98,10 +121,13 @@ async function handleImportPageJobs(tab: chrome.tabs.Tab): Promise<ExtensionResp
   }
 
   const result = await importJobs(settings, parsed.jobs);
+  const importLine = formatImportMessage(result);
   return {
     ok: true,
-    message: formatImportMessage(result),
-    detail: result,
+    message: endOfExactMatches
+      ? `${importLine}\n\n${END_OF_EXACT_MATCHES_TOAST}`
+      : importLine,
+    detail: { ...result, endOfExactMatches },
   };
 }
 
@@ -119,6 +145,7 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
     postedDateText: string | null;
     applyCount: number | null;
     remote: boolean | null;
+    rawPasteJd: string | null;
   }>(tab.id!, { type: 'SAVE_OPEN_DESCRIPTION' });
   if (!capture.ok) return capture;
 
@@ -127,22 +154,70 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
     return { ok: false, error: 'Missing job id or description from the page.' };
   }
 
-  try {
-    const patch: {
-      jobDescription: string;
-      postedDateText?: string;
-      applyCount?: number;
-      remote?: boolean;
-    } = {
-      jobDescription: detail.jobDescription,
-    };
-    if (detail.postedDateText) patch.postedDateText = detail.postedDateText;
-    if (detail.applyCount != null && Number.isFinite(detail.applyCount)) {
-      patch.applyCount = detail.applyCount;
-    }
-    if (detail.remote != null) patch.remote = detail.remote;
+  const patch: {
+    jobDescription: string;
+    rawPasteJd: string;
+    jobTitle?: string;
+    postedDateText?: string;
+    applyCount?: number;
+    remote?: boolean;
+  } = {
+    jobDescription: detail.jobDescription,
+    rawPasteJd: detail.rawPasteJd?.trim() || 'RawPasteJD',
+  };
+  if (detail.jobTitle?.trim()) patch.jobTitle = detail.jobTitle.trim();
+  if (detail.postedDateText) patch.postedDateText = detail.postedDateText;
+  if (detail.applyCount != null && Number.isFinite(detail.applyCount)) {
+    patch.applyCount = detail.applyCount;
+  }
+  if (detail.remote != null) patch.remote = detail.remote;
 
-    const updated = await updateJob(settings, detail.linkedInJobId, patch);
+  try {
+    let created = false;
+    let updated;
+    try {
+      updated = await updateJob(settings, detail.linkedInJobId, patch);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 404) throw err;
+
+      // Related/non-imported jobs (e.g. past the exact-match banner) can still be saved
+      // by creating the row first from the open details panel.
+      const title = detail.jobTitle?.trim() || 'Untitled job';
+      const company = detail.company?.trim() || 'Unknown company';
+      const imported = await importJobs(settings, [
+        {
+          linkedInJobId: detail.linkedInJobId,
+          jobTitle: title,
+          company,
+          viewed: true,
+          isTopApplicant: false,
+          applied: false,
+          ignored: false,
+          remote: detail.remote ?? false,
+          applyCount:
+            detail.applyCount != null && Number.isFinite(detail.applyCount)
+              ? detail.applyCount
+              : 0,
+          postedDateText: detail.postedDateText,
+          jobDescription: detail.jobDescription,
+          rawPasteJd: detail.rawPasteJd?.trim() || 'RawPasteJD',
+          applyUrl: `https://www.linkedin.com/jobs/view/${detail.linkedInJobId}/`,
+        },
+      ]);
+      if (imported.errors?.length && imported.added + imported.updated === 0) {
+        const first = imported.errors[0];
+        return {
+          ok: false,
+          error: first?.error
+            ? `Could not add job to JobGrid: ${first.error}`
+            : 'Could not add job to JobGrid.',
+        };
+      }
+
+      updated = await updateJob(settings, detail.linkedInJobId, patch);
+      created = true;
+    }
+
     const company = updated.company ?? detail.company ?? 'Unknown';
     const title = updated.jobTitle ?? detail.jobTitle ?? detail.linkedInJobId;
     const apps =
@@ -150,18 +225,13 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
         ? updated.applyCount
         : (detail.applyCount ?? null);
     const appsNote = apps != null ? ` · Apps ${apps}` : '';
+    const createdNote = created ? ' (added to JobGrid)' : '';
     return {
       ok: true,
-      message: `Saved description — ${company} / ${title}${appsNote}`,
+      message: `Saved description${createdNote} — ${company} / ${title}${appsNote}`,
       detail: updated,
     };
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404) {
-      return {
-        ok: false,
-        error: 'Job not in JobGrid — import first (Alt+Shift+A)',
-      };
-    }
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err),

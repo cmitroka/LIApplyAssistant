@@ -11,7 +11,8 @@ public static partial class JobStore
         LinkedInJobId, JobTitle, Company, Location, Viewed, PostedDateText, PostedDate,
         IsTopApplicant, ApplyUrl, CompensationText, CompSpecified, ResumeUsed,
         Applied, AppliedAt, Ignored, IgnoredAt, Rating, Remote, ApplyCount,
-        JobDescription, JobDescriptionCapturedAt, RawPaste, CreatedAt, UpdatedAt
+        JobDescription, JobDescriptionCapturedAt, RawPaste, RawPasteJd, ImportBatchId,
+        CreatedAt, UpdatedAt
         """;
 
     public static async Task<List<JobDto>> ListAsync(string dbPath, int take)
@@ -60,7 +61,11 @@ public static partial class JobStore
         bool hasJobTitle = false,
         string? jobTitle = null,
         bool hasLocation = false,
-        string? location = null)
+        string? location = null,
+        bool hasRawPaste = false,
+        string? rawPaste = null,
+        bool hasRawPasteJd = false,
+        string? rawPasteJd = null)
     {
         await using var connection = new SqliteConnection($"Data Source={dbPath}");
         await connection.OpenAsync();
@@ -162,6 +167,22 @@ public static partial class JobStore
                 string.IsNullOrWhiteSpace(location) ? DBNull.Value : location.Trim());
         }
 
+        if (hasRawPaste)
+        {
+            sets.Add("RawPaste = @RawPaste");
+            write.Parameters.AddWithValue(
+                "@RawPaste",
+                string.IsNullOrWhiteSpace(rawPaste) ? DBNull.Value : rawPaste.Trim());
+        }
+
+        if (hasRawPasteJd)
+        {
+            sets.Add("RawPasteJd = @RawPasteJd");
+            write.Parameters.AddWithValue(
+                "@RawPasteJd",
+                string.IsNullOrWhiteSpace(rawPasteJd) ? DBNull.Value : rawPasteJd.Trim());
+        }
+
         write.CommandText = $"""
             UPDATE Jobs
             SET {string.Join(", ", sets)}
@@ -173,6 +194,7 @@ public static partial class JobStore
 
     /// <summary>
     /// Upserts by LinkedInJobId. Never overwrites Applied=true with false.
+    /// Assigns one new ImportBatchId to every job touched in this call.
     /// </summary>
     public static async Task<object> UpsertManyAsync(string dbPath, List<JobDto> jobs)
     {
@@ -189,6 +211,8 @@ public static partial class JobStore
             pragma.CommandText = "PRAGMA busy_timeout = 5000;";
             await pragma.ExecuteNonQueryAsync();
         }
+
+        var importBatchId = await NextImportBatchIdAsync(connection);
 
         foreach (var job in jobs)
         {
@@ -234,15 +258,29 @@ public static partial class JobStore
                             LinkedInJobId, JobTitle, Company, Location, Viewed, PostedDateText, PostedDate,
                             IsTopApplicant, ApplyUrl, CompensationText, CompSpecified, ResumeUsed,
                             Applied, AppliedAt, Ignored, IgnoredAt, Rating, Remote, ApplyCount,
-                            JobDescription, JobDescriptionCapturedAt, RawPaste, CreatedAt, UpdatedAt
+                            JobDescription, JobDescriptionCapturedAt, RawPaste, RawPasteJd, ImportBatchId,
+                            CreatedAt, UpdatedAt
                         ) VALUES (
                             @LinkedInJobId, @JobTitle, @Company, @Location, @Viewed, @PostedDateText, @PostedDate,
                             @IsTopApplicant, @ApplyUrl, @CompensationText, @CompSpecified, @ResumeUsed,
                             @Applied, @AppliedAt, @Ignored, @IgnoredAt, @Rating, @Remote, @ApplyCount,
-                            @JobDescription, @JobDescriptionCapturedAt, @RawPaste, @Now, @Now
+                            @JobDescription, @JobDescriptionCapturedAt, @RawPaste, @RawPasteJd, @ImportBatchId,
+                            @Now, @Now
                         );
                         """;
-                    BindCommon(insert, linkedInJobId, title, company, location, job, applyUrl, incomingApplied, incomingIgnored, rating, now);
+                    BindCommon(
+                        insert,
+                        linkedInJobId,
+                        title,
+                        company,
+                        location,
+                        job,
+                        applyUrl,
+                        incomingApplied,
+                        incomingIgnored,
+                        rating,
+                        now,
+                        importBatchId: importBatchId);
                     await insert.ExecuteNonQueryAsync();
                     added++;
                     continue;
@@ -287,6 +325,8 @@ public static partial class JobStore
                             ELSE JobDescriptionCapturedAt
                         END,
                         RawPaste = COALESCE(@RawPaste, RawPaste),
+                        RawPasteJd = COALESCE(@RawPasteJd, RawPasteJd),
+                        ImportBatchId = @ImportBatchId,
                         UpdatedAt = @Now
                     WHERE LinkedInJobId = @LinkedInJobId;
                     """;
@@ -303,7 +343,8 @@ public static partial class JobStore
                     rating,
                     now,
                     appliedAt,
-                    ignoredAt);
+                    ignoredAt,
+                    importBatchId);
                 await update.ExecuteNonQueryAsync();
                 updated++;
             }
@@ -313,7 +354,38 @@ public static partial class JobStore
             }
         }
 
-        return new { added, updated, skipped, errors, total = jobs.Count };
+        return new { added, updated, skipped, errors, total = jobs.Count, importBatchId };
+    }
+
+    public static async Task<bool> DeleteAsync(string dbPath, string linkedInJobId)
+    {
+        await using var connection = new SqliteConnection($"Data Source={dbPath}");
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Jobs WHERE LinkedInJobId = @LinkedInJobId;";
+        command.Parameters.AddWithValue("@LinkedInJobId", linkedInJobId);
+        var affected = await command.ExecuteNonQueryAsync();
+        return affected > 0;
+    }
+
+    public static async Task<int> DeleteByImportBatchAsync(string dbPath, int importBatchId)
+    {
+        await using var connection = new SqliteConnection($"Data Source={dbPath}");
+        await connection.OpenAsync();
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM Jobs WHERE ImportBatchId = @ImportBatchId;";
+        command.Parameters.AddWithValue("@ImportBatchId", importBatchId);
+        return await command.ExecuteNonQueryAsync();
+    }
+
+    private static async Task<int> NextImportBatchIdAsync(SqliteConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COALESCE(MAX(ImportBatchId), 0) + 1 FROM Jobs;";
+        var scalar = await command.ExecuteScalarAsync();
+        return Convert.ToInt32(scalar);
     }
 
     public static void EnsureSchema(string dbPath)
@@ -363,6 +435,8 @@ public static partial class JobStore
                         JobDescription             TEXT NULL,
                         JobDescriptionCapturedAt   TEXT NULL,
                         RawPaste                   TEXT NULL,
+                        RawPasteJd                 TEXT NULL,
+                        ImportBatchId              INTEGER NULL,
                         CreatedAt                  TEXT NOT NULL,
                         UpdatedAt                  TEXT NOT NULL
                     );
@@ -377,6 +451,8 @@ public static partial class JobStore
                 EnsureColumn(connection, "ApplyCount", "INTEGER NOT NULL DEFAULT 0");
                 EnsureColumn(connection, "JobDescription", "TEXT NULL");
                 EnsureColumn(connection, "JobDescriptionCapturedAt", "TEXT NULL");
+                EnsureColumn(connection, "RawPasteJd", "TEXT NULL");
+                EnsureColumn(connection, "ImportBatchId", "INTEGER NULL");
                 return;
             }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 5 && attempt < maxAttempts)
@@ -561,7 +637,8 @@ public static partial class JobStore
         int? rating,
         string now,
         string? appliedAt = null,
-        string? ignoredAt = null)
+        string? ignoredAt = null,
+        int? importBatchId = null)
     {
         command.Parameters.AddWithValue("@LinkedInJobId", linkedInJobId);
         command.Parameters.AddWithValue("@JobTitle", title);
@@ -590,6 +667,8 @@ public static partial class JobStore
         command.Parameters.AddWithValue("@JobDescription", hasDescription ? job.JobDescription! : DBNull.Value);
         command.Parameters.AddWithValue("@JobDescriptionCapturedAt", hasDescription ? now : DBNull.Value);
         command.Parameters.AddWithValue("@RawPaste", (object?)job.RawPaste ?? DBNull.Value);
+        command.Parameters.AddWithValue("@RawPasteJd", (object?)job.RawPasteJd ?? DBNull.Value);
+        command.Parameters.AddWithValue("@ImportBatchId", (object?)importBatchId ?? DBNull.Value);
         command.Parameters.AddWithValue("@Now", now);
     }
 
@@ -639,6 +718,8 @@ public static partial class JobStore
             JobDescriptionCapturedAt = ParseDto(reader["JobDescriptionCapturedAt"])?.ToString("o"),
             CreatedAt = ParseDto(reader["CreatedAt"])?.ToString("o"),
             RawPaste = reader["RawPaste"] is DBNull ? null : reader["RawPaste"]?.ToString(),
+            RawPasteJd = reader["RawPasteJd"] is DBNull ? null : reader["RawPasteJd"]?.ToString(),
+            ImportBatchId = ReadNullableInt("ImportBatchId"),
         };
     }
 
@@ -667,6 +748,8 @@ public static partial class JobStore
         JobDescriptionCapturedAt = job.JobDescriptionCapturedAt?.ToString("o"),
         CreatedAt = job.CreatedAt == default ? null : job.CreatedAt.ToString("o"),
         RawPaste = job.RawPaste,
+        RawPasteJd = job.RawPasteJd,
+        ImportBatchId = job.ImportBatchId,
     };
 
     [GeneratedRegex(@"linkedin\.com/jobs/view/(?<id>\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
@@ -701,6 +784,8 @@ public sealed class JobDto
     public string? JobDescriptionCapturedAt { get; set; }
     public string? CreatedAt { get; set; }
     public string? RawPaste { get; set; }
+    public string? RawPasteJd { get; set; }
+    public int? ImportBatchId { get; set; }
 }
 
 public sealed class JobUpdateRequest
@@ -715,4 +800,6 @@ public sealed class JobUpdateRequest
     public JsonElement ResumeUsed { get; set; }
     public JsonElement JobTitle { get; set; }
     public JsonElement Location { get; set; }
+    public JsonElement RawPaste { get; set; }
+    public JsonElement RawPasteJd { get; set; }
 }
