@@ -16,6 +16,7 @@ public static partial class LinkedInHtmlJobParser
             return false;
 
         return text.Contains("job-card-component-ref-", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("currentJobId=", StringComparison.OrdinalIgnoreCase)
             || text.Contains("<!DOCTYPE html", StringComparison.OrdinalIgnoreCase)
             || (text.Contains("<html", StringComparison.OrdinalIgnoreCase)
                 && text.Contains("linkedin", StringComparison.OrdinalIgnoreCase));
@@ -29,22 +30,37 @@ public static partial class LinkedInHtmlJobParser
         var results = new List<JobRecord>();
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (Match match in JobCardRef().Matches(html))
+        void TryAdd(string jobId, int start, int end)
+        {
+            if (string.IsNullOrWhiteSpace(jobId) || !seenIds.Add(jobId))
+                return;
+
+            var sliceEnd = Math.Clamp(end, start, html.Length);
+            var slice = html[start..sliceEnd];
+            var job = ParseCard(jobId, slice);
+            if (job is not null)
+                results.Add(job);
+        }
+
+        var cardMatches = JobCardRef().Matches(html);
+        for (var i = 0; i < cardMatches.Count; i++)
+        {
+            var match = cardMatches[i];
+            var nextStart = i + 1 < cardMatches.Count
+                ? cardMatches[i + 1].Index
+                : Math.Min(html.Length, match.Index + 12_000);
+            TryAdd(match.Groups["id"].Value, match.Index, nextStart);
+        }
+
+        foreach (Match match in CurrentJobId().Matches(html))
         {
             var jobId = match.Groups["id"].Value;
-            if (!seenIds.Add(jobId))
+            if (seenIds.Contains(jobId))
                 continue;
 
-            var start = match.Index;
-            var next = match.NextMatch();
-            var end = next.Success ? next.Index : Math.Min(html.Length, start + 12_000);
-            var slice = html[start..end];
-
-            var job = ParseCard(jobId, slice);
-            if (job is null)
-                continue;
-
-            results.Add(job);
+            var start = Math.Max(0, match.Index - 500);
+            var end = Math.Min(html.Length, match.Index + 12_000);
+            TryAdd(jobId, start, end);
         }
 
         return results;
@@ -68,6 +84,7 @@ public static partial class LinkedInHtmlJobParser
 
         return new JobRecord
         {
+            LinkedInJobId = jobId,
             JobTitle = title,
             Company = company ?? "",
             Location = location,
@@ -78,7 +95,6 @@ public static partial class LinkedInHtmlJobParser
             PostedDate = LinkedInPasteParser.TryResolveRelativeDate(postedText, DateTime.Today),
             ApplyUrl = $"https://www.linkedin.com/jobs/view/{jobId}/",
             RawPaste = cardHtml.Length > 4000 ? cardHtml[..4000] : cardHtml,
-            JobKey = JobKeyBuilder.Build(title, company, location),
         };
     }
 
@@ -231,6 +247,9 @@ public static partial class LinkedInHtmlJobParser
 
     [GeneratedRegex(@"componentkey\s*=\s*""job-card-component-ref-(?<id>\d+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex JobCardRef();
+
+    [GeneratedRegex(@"currentJobId\s*=\s*(?<id>\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CurrentJobId();
 
     [GeneratedRegex(@"aria-label\s*=\s*""Dismiss\s+(?<title>.+?)\s+job""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DismissAriaLabel();

@@ -1,5 +1,5 @@
 import { Component, computed, inject, OnInit, signal } from '@angular/core';
-import { JobDto } from '../../models/job';
+import { JobDto, JobUpdateRequest } from '../../models/job';
 import { ApiService } from '../../services/api.service';
 
 type SortKey =
@@ -11,6 +11,7 @@ type SortKey =
   | 'isTopApplicant'
   | 'rating'
   | 'remote'
+  | 'applyCount'
   | 'applied'
   | 'appliedAt'
   | 'ignored'
@@ -84,6 +85,7 @@ export class JobGridComponent implements OnInit {
             ignored: !!j.ignored,
             remote: !!j.remote,
             rating: j.rating ?? null,
+            applyCount: Number(j.applyCount) || 0,
           })),
         );
         this.loading.set(false);
@@ -129,102 +131,74 @@ export class JobGridComponent implements OnInit {
 
   onAppliedChange(job: JobDto, checked: boolean): void {
     if (!!job.applied === checked) return;
-    this.toggleApplied(job);
+    this.patchJob(job, { applied: checked }, 'Could not update Applied.');
   }
 
   onIgnoredChange(job: JobDto, checked: boolean): void {
     if (!!job.ignored === checked) return;
-    this.toggleIgnored(job);
-  }
-
-  toggleApplied(job: JobDto): void {
-    const key = job.jobKey?.trim();
-    if (!key || this.togglingKey()) return;
-
-    this.togglingKey.set(key);
-    this.error.set(null);
-    this.api.toggleApplied(key).subscribe({
-      next: (res) => {
-        this.jobs.update((rows) =>
-          rows.map((row) =>
-            row.jobKey === res.jobKey
-              ? { ...row, applied: res.applied, appliedAt: res.appliedAt }
-              : row,
-          ),
-        );
-        this.togglingKey.set(null);
-      },
-      error: (err) => {
-        this.togglingKey.set(null);
-        this.error.set(this.errorMessage(err, 'Could not update Applied.'));
-      },
-    });
-  }
-
-  toggleIgnored(job: JobDto): void {
-    const key = job.jobKey?.trim();
-    if (!key || this.togglingKey()) return;
-
-    this.togglingKey.set(key);
-    this.error.set(null);
-    this.api.toggleIgnored(key).subscribe({
-      next: (res) => {
-        this.jobs.update((rows) =>
-          rows.map((row) =>
-            row.jobKey === res.jobKey
-              ? { ...row, ignored: res.ignored, ignoredAt: res.ignoredAt }
-              : row,
-          ),
-        );
-        this.togglingKey.set(null);
-      },
-      error: (err) => {
-        this.togglingKey.set(null);
-        this.error.set(this.errorMessage(err, 'Could not update Ignored.'));
-      },
-    });
+    this.patchJob(job, { ignored: checked }, 'Could not update Ignored.');
   }
 
   setRemote(job: JobDto, remote: boolean): void {
-    const key = job.jobKey?.trim();
-    if (!key || this.togglingKey() || job.remote === remote) return;
-
-    this.togglingKey.set(key);
-    this.error.set(null);
-    this.api.setRemote(key, remote).subscribe({
-      next: (res) => {
-        this.jobs.update((rows) =>
-          rows.map((row) => (row.jobKey === res.jobKey ? { ...row, remote: res.remote } : row)),
-        );
-        this.togglingKey.set(null);
-      },
-      error: (err) => {
-        this.togglingKey.set(null);
-        this.error.set(this.errorMessage(err, 'Could not update Remote.'));
-      },
-    });
+    if (job.remote === remote) return;
+    this.patchJob(job, { remote }, 'Could not update Remote.');
   }
 
   setRating(job: JobDto, raw: string): void {
-    const key = job.jobKey?.trim();
-    if (!key || this.togglingKey()) return;
-
     const rating = raw.trim() === '' ? null : Number(raw);
     if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) return;
     if ((job.rating ?? null) === rating) return;
+    this.patchJob(job, { rating }, 'Could not update Rating.');
+  }
 
-    this.togglingKey.set(key);
+  setApplyCount(job: JobDto, raw: string): void {
+    const trimmed = raw.trim();
+    const applyCount = trimmed === '' ? 0 : Number(trimmed);
+    if (!Number.isInteger(applyCount) || applyCount < 0) return;
+    if ((job.applyCount || 0) === applyCount) return;
+    this.patchJob(job, { applyCount }, 'Could not update Apply count.');
+  }
+
+  hasDescription(job: JobDto): boolean {
+    return !!job.jobDescription?.trim();
+  }
+
+  descriptionHref(job: JobDto): string {
+    return `/jobs/${encodeURIComponent(job.linkedInJobId?.trim() || '')}/description`;
+  }
+
+  private patchJob(job: JobDto, patch: JobUpdateRequest, fallbackError: string): void {
+    const id = job.linkedInJobId?.trim();
+    if (!id || this.togglingKey()) return;
+
+    this.togglingKey.set(id);
     this.error.set(null);
-    this.api.setRating(key, rating).subscribe({
+    this.api.updateJob(id, patch).subscribe({
       next: (res) => {
         this.jobs.update((rows) =>
-          rows.map((row) => (row.jobKey === res.jobKey ? { ...row, rating: res.rating } : row)),
+          rows.map((row) =>
+            row.linkedInJobId === (res.linkedInJobId || id)
+              ? {
+                  ...row,
+                  ...res,
+                  viewed: !!res.viewed,
+                  isTopApplicant: !!res.isTopApplicant,
+                  applied: !!res.applied,
+                  ignored: !!res.ignored,
+                  remote: !!res.remote,
+                  rating: res.rating ?? null,
+                  applyCount: Number(res.applyCount) || 0,
+                  jobDescription: res.jobDescription ?? null,
+                  jobDescriptionCapturedAt: res.jobDescriptionCapturedAt ?? null,
+                }
+              : row,
+          ),
         );
         this.togglingKey.set(null);
       },
       error: (err) => {
         this.togglingKey.set(null);
-        this.error.set(this.errorMessage(err, 'Could not update Rating.'));
+        this.error.set(this.errorMessage(err, fallbackError));
       },
     });
   }
@@ -250,6 +224,8 @@ export class JobGridComponent implements OnInit {
         return job.ignored ? 1 : 0;
       case 'remote':
         return job.remote ? 1 : 0;
+      case 'applyCount':
+        return job.applyCount || 0;
       case 'rating':
         return job.rating ?? 0;
       case 'appliedAt':

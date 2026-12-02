@@ -55,8 +55,8 @@
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 1.15rem 1.25rem 1.25rem;
+  border-radius: 14px;
+  padding: 0.9rem 1rem 1rem;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
@@ -189,20 +189,21 @@
 .grid {
   width: 100%;
   border-collapse: collapse;
-  min-width: 920px;
+  table-layout: auto;
 }
 
 .grid th,
 .grid td {
-  padding: 0.65rem 0.7rem;
+  padding: 0.4rem 0.45rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
+  font-size: 0.8rem;
 }
 
 .grid th {
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
+  font-size: 0.64rem;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--muted);
   background: #f8f9fc;
@@ -248,10 +249,10 @@
   width: 100%;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: 8px;
-  padding: 0.35rem 0.45rem;
+  border-radius: 6px;
+  padding: 0.2rem 0.3rem;
   font: inherit;
-  font-size: 0.92rem;
+  font-size: 0.8rem;
   color: var(--text);
 }
 

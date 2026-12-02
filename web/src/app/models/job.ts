@@ -1,5 +1,5 @@
 export interface JobDto {
-  jobKey?: string | null;
+  linkedInJobId?: string | null;
   jobTitle?: string | null;
   company?: string | null;
   location?: string | null;
@@ -17,6 +17,9 @@ export interface JobDto {
   ignoredAt?: string | null;
   rating?: number | null;
   remote: boolean;
+  applyCount: number;
+  jobDescription?: string | null;
+  jobDescriptionCapturedAt?: string | null;
   createdAt?: string | null;
   rawPaste?: string | null;
 }
@@ -34,9 +37,10 @@ export interface ParseResponse {
 
 export interface ImportResponse {
   added: number;
+  updated: number;
   skipped: number;
   total: number;
-  errors: { jobKey?: string; jobTitle?: string; error: string }[];
+  errors: { linkedInJobId?: string; jobTitle?: string; error: string }[];
 }
 
 export interface JobsListResponse {
@@ -44,24 +48,12 @@ export interface JobsListResponse {
   count: number;
 }
 
-export interface AppliedToggleResponse {
-  jobKey: string;
-  applied: boolean;
-  appliedAt: string | null;
-}
-
-export interface IgnoredToggleResponse {
-  jobKey: string;
-  ignored: boolean;
-  ignoredAt: string | null;
-}
-
-export interface RatingResponse {
-  jobKey: string;
-  rating: number | null;
-}
-
-export interface RemoteResponse {
-  jobKey: string;
-  remote: boolean;
+/** Optional fields for POST /api/jobs/{linkedInJobId}. Omitted keys are left unchanged. */
+export interface JobUpdateRequest {
+  applied?: boolean;
+  ignored?: boolean;
+  remote?: boolean;
+  applyCount?: number;
+  rating?: number | null;
+  jobDescription?: string | null;
 }

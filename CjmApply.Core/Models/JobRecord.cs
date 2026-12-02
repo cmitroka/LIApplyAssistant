@@ -2,7 +2,7 @@ namespace CjmApply.Core.Models;
 
 public sealed class JobRecord
 {
-    public string JobKey { get; set; } = "";
+    public string LinkedInJobId { get; set; } = "";
     public string JobTitle { get; set; } = "";
     public string Company { get; set; } = "";
     public string? Location { get; set; }
@@ -20,6 +20,9 @@ public sealed class JobRecord
     public DateTime? IgnoredAt { get; set; }
     public int? Rating { get; set; }
     public bool Remote { get; set; }
+    public int ApplyCount { get; set; }
+    public string? JobDescription { get; set; }
+    public DateTime? JobDescriptionCapturedAt { get; set; }
     public string? RawPaste { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

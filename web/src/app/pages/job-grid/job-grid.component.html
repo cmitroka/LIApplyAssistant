@@ -79,8 +79,13 @@
               </th>
               <th>Link</th>
               <th>
+                <button type="button" class="sort-btn" (click)="sortBy('applyCount')">
+                  Apps{{ sortIndicator('applyCount') }}
+                </button>
+              </th>
+              <th>
                 <button type="button" class="sort-btn" (click)="sortBy('company')">
-                  Poster / company{{ sortIndicator('company') }}
+                  Company{{ sortIndicator('company') }}
                 </button>
               </th>
               <th>
@@ -100,7 +105,7 @@
               </th>
               <th>
                 <button type="button" class="sort-btn" (click)="sortBy('isTopApplicant')">
-                  Top applicant{{ sortIndicator('isTopApplicant') }}
+                  Top{{ sortIndicator('isTopApplicant') }}
                 </button>
               </th>
               <th>
@@ -126,22 +131,64 @@
             </tr>
           </thead>
           <tbody>
-            @for (job of sortedJobs(); track job.jobKey) {
+            @for (job of sortedJobs(); track job.linkedInJobId) {
               <tr [class.is-applied]="job.applied" [class.is-ignored]="job.ignored">
                 <td>{{ job.jobTitle || '—' }}</td>
                 <td class="col-link">
-                  @if (job.applyUrl) {
-                    <a
-                      class="view-link"
-                      [href]="job.applyUrl"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      [attr.aria-label]="'View ' + (job.jobTitle || 'job') + ' on LinkedIn'"
-                      >View</a
-                    >
-                  } @else {
-                    <span class="view-link view-link--missing">—</span>
-                  }
+                  <div class="link-actions">
+                    @if (job.applyUrl) {
+                      <a
+                        class="view-link"
+                        [href]="job.applyUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        [attr.aria-label]="'View ' + (job.jobTitle || 'job') + ' on LinkedIn'"
+                        >View</a
+                      >
+                    } @else {
+                      <span class="view-link view-link--missing">—</span>
+                    }
+                    @if (hasDescription(job)) {
+                      <a
+                        class="desc-link"
+                        [href]="descriptionHref(job)"
+                        target="_blank"
+                        rel="noopener"
+                        title="Open job description"
+                        [attr.aria-label]="'Open description for ' + (job.jobTitle || 'job')"
+                      >
+                        <svg
+                          class="desc-icon"
+                          viewBox="0 0 16 16"
+                          width="14"
+                          height="14"
+                          aria-hidden="true"
+                          focusable="false"
+                        >
+                          <path
+                            fill="currentColor"
+                            d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.586a1.5 1.5 0 0 1 1.06.44l1.414 1.414A1.5 1.5 0 0 1 13 2.914V14.5A1.5 1.5 0 0 1 11.5 16h-7A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h7a.5.5 0 0 0 .5-.5V4H9.5A1.5 1.5 0 0 1 8 2.5V1H4.5zm5 0v1.5a.5.5 0 0 0 .5.5H11.5L9.5 1zM5 7.25h6v1H5v-1zm0 2.5h6v1H5v-1zm0 2.5h4v1H5v-1z"
+                          />
+                        </svg>
+                      </a>
+                    }
+                  </div>
+                </td>
+                <td class="col-apply-count">
+                  <label class="sr-only" [attr.for]="'apply-count-' + job.linkedInJobId"
+                    >Apply count</label
+                  >
+                  <input
+                    type="number"
+                    class="apply-count-input"
+                    [id]="'apply-count-' + job.linkedInJobId"
+                    min="0"
+                    step="1"
+                    inputmode="numeric"
+                    [disabled]="togglingKey() === job.linkedInJobId"
+                    [value]="job.applyCount || 0"
+                    (change)="setApplyCount(job, $any($event.target).value)"
+                  />
                 </td>
                 <td>{{ job.company || '—' }}</td>
                 <td>{{ job.location || '—' }}</td>
@@ -154,19 +201,19 @@
                   <input
                     type="checkbox"
                     class="flag-check"
-                    [id]="'remote-' + job.jobKey"
+                    [id]="'remote-' + job.linkedInJobId"
                     [checked]="!!job.remote"
-                    [disabled]="togglingKey() === job.jobKey"
+                    [disabled]="togglingKey() === job.linkedInJobId"
                     (change)="setRemote(job, $any($event.target).checked)"
                     [attr.aria-label]="'Remote for ' + (job.jobTitle || 'job')"
                   />
                 </td>
                 <td class="col-rating">
-                  <label class="sr-only" [attr.for]="'rating-' + job.jobKey">Rating</label>
+                  <label class="sr-only" [attr.for]="'rating-' + job.linkedInJobId">Rating</label>
                   <select
                     class="rating-select"
-                    [id]="'rating-' + job.jobKey"
-                    [disabled]="togglingKey() === job.jobKey"
+                    [id]="'rating-' + job.linkedInJobId"
+                    [disabled]="togglingKey() === job.linkedInJobId"
                     (change)="setRating(job, $any($event.target).value)"
                   >
                     <option value="" [selected]="job.rating === null">—</option>
@@ -179,9 +226,9 @@
                   <input
                     type="checkbox"
                     class="flag-check"
-                    [id]="'applied-' + job.jobKey"
+                    [id]="'applied-' + job.linkedInJobId"
                     [checked]="!!job.applied"
-                    [disabled]="togglingKey() === job.jobKey"
+                    [disabled]="togglingKey() === job.linkedInJobId"
                     (change)="onAppliedChange(job, $any($event.target).checked)"
                     [attr.aria-label]="'Applied for ' + (job.jobTitle || 'job')"
                     [title]="job.appliedAt ? 'Applied at ' + job.appliedAt : 'Not applied'"
@@ -191,9 +238,9 @@
                   <input
                     type="checkbox"
                     class="flag-check"
-                    [id]="'ignore-' + job.jobKey"
+                    [id]="'ignore-' + job.linkedInJobId"
                     [checked]="!!job.ignored"
-                    [disabled]="togglingKey() === job.jobKey"
+                    [disabled]="togglingKey() === job.linkedInJobId"
                     (change)="onIgnoredChange(job, $any($event.target).checked)"
                     [attr.aria-label]="'Ignore ' + (job.jobTitle || 'job')"
                     [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"

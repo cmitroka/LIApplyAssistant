@@ -39,14 +39,33 @@ public static partial class LinkedInPasteParser
             if (job is null)
                 continue;
 
-            job.JobKey = JobKeyBuilder.Build(job.JobTitle, job.Company, job.Location);
-            if (string.IsNullOrWhiteSpace(job.JobKey))
+            var linkedInJobId = ExtractLinkedInJobId(block) ?? ExtractLinkedInJobId(job.ApplyUrl);
+            if (string.IsNullOrWhiteSpace(linkedInJobId))
                 continue;
 
+            job.LinkedInJobId = linkedInJobId;
+            job.ApplyUrl ??= $"https://www.linkedin.com/jobs/view/{linkedInJobId}/";
             results.Add(job);
         }
 
         return results;
+    }
+
+    public static string? ExtractLinkedInJobId(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return null;
+
+        var card = JobCardRefId().Match(text);
+        if (card.Success)
+            return card.Groups["id"].Value;
+
+        var current = CurrentJobId().Match(text);
+        if (current.Success)
+            return current.Groups["id"].Value;
+
+        var view = JobViewId().Match(text);
+        return view.Success ? view.Groups["id"].Value : null;
     }
 
     private static List<string> SplitIntoBlocks(string text)
@@ -375,6 +394,15 @@ public static partial class LinkedInPasteParser
             || t.Contains("401k")
             || t.Contains("benefit");
     }
+
+    [GeneratedRegex(@"componentkey\s*=\s*""job-card-component-ref-(?<id>\d+)""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JobCardRefId();
+
+    [GeneratedRegex(@"currentJobId\s*=\s*(?<id>\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CurrentJobId();
+
+    [GeneratedRegex(@"linkedin\.com/jobs/view/(?<id>\d+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex JobViewId();
 
     // Optional multi-job paste separator the user can insert between cards.
     [GeneratedRegex(@"^\s*-{3,}\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant)]

@@ -5,6 +5,7 @@ import { provideRouter, Router } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
 import { routes } from './app.routes';
+import { JobDescriptionComponent } from './pages/job-description/job-description.component';
 import { JobGridComponent } from './pages/job-grid/job-grid.component';
 import { PasteParseComponent } from './pages/paste-parse/paste-parse.component';
 
@@ -23,6 +24,12 @@ describe('routes', () => {
 
     const grid = await harness.navigateByUrl('/jobs', JobGridComponent);
     expect(grid).toBeInstanceOf(JobGridComponent);
+  });
+
+  it('loads job description at /jobs/:linkedInJobId/description', async () => {
+    const harness = await RouterTestingHarness.create();
+    const page = await harness.navigateByUrl('/jobs/123456/description', JobDescriptionComponent);
+    expect(page).toBeInstanceOf(JobDescriptionComponent);
   });
 
   it('redirects unknown URLs back to Paste & Parse', async () => {

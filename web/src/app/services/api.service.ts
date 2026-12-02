@@ -3,14 +3,11 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
-  AppliedToggleResponse,
-  IgnoredToggleResponse,
   ImportResponse,
   JobDto,
   JobsListResponse,
+  JobUpdateRequest,
   ParseResponse,
-  RatingResponse,
-  RemoteResponse,
 } from '../models/job';
 
 @Injectable({ providedIn: 'root' })
@@ -41,34 +38,16 @@ export class ApiService {
     });
   }
 
-  toggleApplied(jobKey: string): Observable<AppliedToggleResponse> {
-    return this.http.post<AppliedToggleResponse>(
-      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/applied/toggle`,
-      {},
-      { headers: this.headers() },
-    );
+  getJob(linkedInJobId: string): Observable<JobDto> {
+    return this.http.get<JobDto>(`${this.baseUrl}/api/jobs/${encodeURIComponent(linkedInJobId)}`, {
+      headers: this.headers(),
+    });
   }
 
-  toggleIgnored(jobKey: string): Observable<IgnoredToggleResponse> {
-    return this.http.post<IgnoredToggleResponse>(
-      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/ignored/toggle`,
-      {},
-      { headers: this.headers() },
-    );
-  }
-
-  setRating(jobKey: string, rating: number | null): Observable<RatingResponse> {
-    return this.http.post<RatingResponse>(
-      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/rating`,
-      { rating },
-      { headers: this.headers() },
-    );
-  }
-
-  setRemote(jobKey: string, remote: boolean): Observable<RemoteResponse> {
-    return this.http.post<RemoteResponse>(
-      `${this.baseUrl}/api/jobs/${encodeURIComponent(jobKey)}/remote`,
-      { remote },
+  updateJob(linkedInJobId: string, patch: JobUpdateRequest): Observable<JobDto> {
+    return this.http.post<JobDto>(
+      `${this.baseUrl}/api/jobs/${encodeURIComponent(linkedInJobId)}`,
+      patch,
       { headers: this.headers() },
     );
   }

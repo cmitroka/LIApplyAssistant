@@ -166,7 +166,7 @@ export class PasteParseComponent {
     URL.revokeObjectURL(url);
   }
 
-  /** Persist checked preview rows (first-write wins on JobKey). */
+  /** Persist checked preview rows (upsert by linkedInJobId). */
   addRow(): void {
     const selected = this.jobs().filter((j) => j.selected);
     if (selected.length === 0) {
@@ -178,7 +178,7 @@ export class PasteParseComponent {
     this.parseError.set(null);
 
     const payload: JobDto[] = selected.map((j) => ({
-      jobKey: j.jobKey,
+      linkedInJobId: j.linkedInJobId,
       jobTitle: j.jobTitle,
       company: j.company,
       location: j.location,
@@ -196,6 +196,8 @@ export class PasteParseComponent {
       ignoredAt: j.ignoredAt,
       rating: j.rating ?? null,
       remote: !!j.remote,
+      applyCount: Number(j.applyCount) || 0,
+      jobDescription: j.jobDescription ?? null,
       rawPaste: j.rawPaste,
     }));
 
@@ -219,7 +221,7 @@ export class PasteParseComponent {
     return {
       id: `row-${this.nextId++}`,
       selected,
-      jobKey: job.jobKey ?? '',
+      linkedInJobId: job.linkedInJobId ?? '',
       jobTitle: job.jobTitle ?? '',
       company: job.company ?? '',
       location: job.location ?? '',
@@ -237,6 +239,9 @@ export class PasteParseComponent {
       ignoredAt: job.ignoredAt ?? '',
       rating: job.rating ?? null,
       remote: !!job.remote,
+      applyCount: Number(job.applyCount) || 0,
+      jobDescription: job.jobDescription ?? null,
+      jobDescriptionCapturedAt: job.jobDescriptionCapturedAt ?? null,
       createdAt: job.createdAt ?? '',
       rawPaste: job.rawPaste ?? '',
     };

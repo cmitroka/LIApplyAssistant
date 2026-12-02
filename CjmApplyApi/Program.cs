@@ -1,6 +1,6 @@
 using System.Text.Json;
-using CjmApply.Core.Models;
 using CjmApply.Core.Parsing;
+using CjmApplyApi;
 using Microsoft.Data.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -33,7 +33,7 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-EnsureDatabase(dbPath);
+JobStore.EnsureSchema(dbPath);
 
 if (corsOrigins.Length > 0)
     app.UseCors();
@@ -63,7 +63,7 @@ api.MapPost("/parse", (ParseRequest request, SqliteOptions options, HttpRequest 
     var source = LinkedInHtmlJobParser.LooksLikeHtml(text) ? "html" : "text";
     var jobs = LinkedInPasteParser.Parse(text);
     LocationHeuristics.ApplyRemoteBatchHeuristic(jobs);
-    var dto = jobs.Select(ToDto).ToList();
+    var dto = jobs.Select(JobStore.FromRecord).ToList();
     return Results.Ok(new { jobs = dto, count = dto.Count, source });
 });
 
@@ -75,7 +75,7 @@ api.MapPost("/jobs/import", async (ImportRequest request, SqliteOptions options,
     if (request.Jobs is null || request.Jobs.Count == 0)
         return Results.BadRequest(new { error = "jobs is required" });
 
-    var result = await ImportJobsAsync(options.DbPath, request.Jobs);
+    var result = await JobStore.UpsertManyAsync(options.DbPath, request.Jobs);
     return Results.Ok(result);
 });
 
@@ -85,67 +85,90 @@ api.MapGet("/jobs", async (SqliteOptions options, HttpRequest http, int? take) =
         return Results.Unauthorized();
 
     var limit = Math.Clamp(take ?? 500, 1, 2000);
-    var jobs = await ListJobsAsync(options.DbPath, limit);
+    var jobs = await JobStore.ListAsync(options.DbPath, limit);
     return Results.Ok(new { jobs, count = jobs.Count });
 });
 
-api.MapPost("/jobs/{jobKey}/applied/toggle", async (string jobKey, SqliteOptions options, HttpRequest http) =>
+api.MapGet("/jobs/{linkedInJobId}", async (string linkedInJobId, SqliteOptions options, HttpRequest http) =>
 {
     if (!IsAuthorized(http, options.ApiKey))
         return Results.Unauthorized();
 
-    if (string.IsNullOrWhiteSpace(jobKey))
-        return Results.BadRequest(new { error = "jobKey is required" });
+    if (string.IsNullOrWhiteSpace(linkedInJobId))
+        return Results.BadRequest(new { error = "linkedInJobId is required" });
 
-    var result = await ToggleFlagAsync(options.DbPath, jobKey, "Applied", "AppliedAt");
-    return result is null
+    var job = await JobStore.GetAsync(options.DbPath, linkedInJobId);
+    return job is null
         ? Results.NotFound(new { error = "job not found" })
-        : Results.Ok(new { jobKey, applied = result.Value, appliedAt = result.At });
+        : Results.Ok(job);
 });
 
-api.MapPost("/jobs/{jobKey}/ignored/toggle", async (string jobKey, SqliteOptions options, HttpRequest http) =>
+api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateRequest request, SqliteOptions options, HttpRequest http) =>
 {
     if (!IsAuthorized(http, options.ApiKey))
         return Results.Unauthorized();
 
-    if (string.IsNullOrWhiteSpace(jobKey))
-        return Results.BadRequest(new { error = "jobKey is required" });
+    if (string.IsNullOrWhiteSpace(linkedInJobId))
+        return Results.BadRequest(new { error = "linkedInJobId is required" });
 
-    var result = await ToggleFlagAsync(options.DbPath, jobKey, "Ignored", "IgnoredAt");
-    return result is null
+    int? rating = null;
+    var hasRating = request.Rating.ValueKind is not JsonValueKind.Undefined;
+    if (hasRating)
+    {
+        if (request.Rating.ValueKind == JsonValueKind.Null)
+            rating = null;
+        else if (request.Rating.ValueKind == JsonValueKind.Number && request.Rating.TryGetInt32(out var ratingValue))
+            rating = ratingValue;
+        else
+            return Results.BadRequest(new { error = "rating must be 1-10 or null" });
+
+        if (rating is not null && (rating < 1 || rating > 10))
+            return Results.BadRequest(new { error = "rating must be 1-10 or null" });
+    }
+
+    if (request.ApplyCount is < 0)
+        return Results.BadRequest(new { error = "applyCount must be >= 0" });
+
+    var hasJobDescription = request.JobDescription.ValueKind is not JsonValueKind.Undefined;
+    string? jobDescription = null;
+    if (hasJobDescription)
+    {
+        if (request.JobDescription.ValueKind == JsonValueKind.Null)
+            jobDescription = null;
+        else if (request.JobDescription.ValueKind == JsonValueKind.String)
+            jobDescription = request.JobDescription.GetString();
+        else
+            return Results.BadRequest(new { error = "jobDescription must be a string or null" });
+    }
+
+    if (request.Applied is null &&
+        request.Ignored is null &&
+        request.Remote is null &&
+        request.ApplyCount is null &&
+        !hasRating &&
+        !hasJobDescription)
+    {
+        return Results.BadRequest(new
+        {
+            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription is required"
+        });
+    }
+
+    var updated = await JobStore.UpdateAsync(
+        options.DbPath,
+        linkedInJobId,
+        request.Applied,
+        request.Ignored,
+        request.Remote,
+        request.ApplyCount,
+        hasRating,
+        rating,
+        hasJobDescription,
+        jobDescription);
+
+    return updated is null
         ? Results.NotFound(new { error = "job not found" })
-        : Results.Ok(new { jobKey, ignored = result.Value, ignoredAt = result.At });
-});
-
-api.MapPost("/jobs/{jobKey}/rating", async (string jobKey, RatingRequest request, SqliteOptions options, HttpRequest http) =>
-{
-    if (!IsAuthorized(http, options.ApiKey))
-        return Results.Unauthorized();
-
-    if (string.IsNullOrWhiteSpace(jobKey))
-        return Results.BadRequest(new { error = "jobKey is required" });
-
-    if (request.Rating is not null && (request.Rating < 1 || request.Rating > 10))
-        return Results.BadRequest(new { error = "rating must be 1-10 or null" });
-
-    var updated = await SetRatingAsync(options.DbPath, jobKey, request.Rating);
-    return updated
-        ? Results.Ok(new { jobKey, rating = request.Rating })
-        : Results.NotFound(new { error = "job not found" });
-});
-
-api.MapPost("/jobs/{jobKey}/remote", async (string jobKey, RemoteRequest request, SqliteOptions options, HttpRequest http) =>
-{
-    if (!IsAuthorized(http, options.ApiKey))
-        return Results.Unauthorized();
-
-    if (string.IsNullOrWhiteSpace(jobKey))
-        return Results.BadRequest(new { error = "jobKey is required" });
-
-    var updated = await SetRemoteAsync(options.DbPath, jobKey, request.Remote);
-    return updated
-        ? Results.Ok(new { jobKey, remote = request.Remote })
-        : Results.NotFound(new { error = "job not found" });
+        : Results.Ok(updated);
 });
 
 api.MapPost("/sql", async (SqlRequest request, SqliteOptions options, HttpRequest http) =>
@@ -172,383 +195,15 @@ if (Directory.Exists(wwwroot))
 
 app.Run();
 
-static JobDto ToDto(JobRecord job) => new()
+static bool IsAuthorized(HttpRequest request, string configuredKey)
 {
-    JobKey = job.JobKey,
-    JobTitle = job.JobTitle,
-    Company = job.Company,
-    Location = job.Location,
-    Viewed = job.Viewed,
-    PostedDateText = job.PostedDateText,
-    PostedDate = job.PostedDate?.ToString("yyyy-MM-dd"),
-    IsTopApplicant = job.IsTopApplicant,
-    ApplyUrl = job.ApplyUrl,
-    CompensationText = job.CompensationText,
-    CompSpecified = job.CompSpecified,
-    ResumeUsed = job.ResumeUsed,
-    Applied = job.Applied,
-    AppliedAt = job.AppliedAt?.ToString("o"),
-    Ignored = job.Ignored,
-    IgnoredAt = job.IgnoredAt?.ToString("o"),
-    Rating = job.Rating,
-    Remote = job.Remote,
-    CreatedAt = job.CreatedAt == default ? null : job.CreatedAt.ToString("o"),
-    RawPaste = job.RawPaste,
-};
-
-static async Task<List<JobDto>> ListJobsAsync(string dbPath, int take)
-{
-    await using var connection = new SqliteConnection($"Data Source={dbPath}");
-    await connection.OpenAsync();
-
-    await using var command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT JobKey, JobTitle, Company, Location, Viewed, PostedDateText, PostedDate,
-               IsTopApplicant, ApplyUrl, CompensationText, CompSpecified, ResumeUsed,
-               Applied, AppliedAt, Ignored, IgnoredAt, Rating, Remote, RawPaste, CreatedAt, UpdatedAt
-        FROM Jobs
-        ORDER BY datetime(UpdatedAt) DESC
-        LIMIT @Take;
-        """;
-    command.Parameters.AddWithValue("@Take", take);
-
-    var list = new List<JobDto>();
-    await using var reader = await command.ExecuteReaderAsync();
-    while (await reader.ReadAsync())
-        list.Add(MapJobDto(reader));
-
-    return list;
-}
-
-static async Task<FlagToggleResult?> ToggleFlagAsync(
-    string dbPath,
-    string jobKey,
-    string flagColumn,
-    string atColumn)
-{
-    // Column names are internal constants only (Applied/Ignored) — never from request input.
-    await using var connection = new SqliteConnection($"Data Source={dbPath}");
-    await connection.OpenAsync();
-
-    await using var read = connection.CreateCommand();
-    read.CommandText = $"SELECT {flagColumn} FROM Jobs WHERE JobKey = @JobKey;";
-    read.Parameters.AddWithValue("@JobKey", jobKey);
-    var existing = await read.ExecuteScalarAsync();
-    if (existing is null || existing is DBNull)
-        return null;
-
-    var next = Convert.ToInt64(existing) == 0;
-    var now = DateTime.UtcNow.ToString("o");
-
-    await using var write = connection.CreateCommand();
-    write.CommandText = $"""
-        UPDATE Jobs
-        SET {flagColumn} = @Flag,
-            {atColumn} = @At,
-            UpdatedAt = @UpdatedAt
-        WHERE JobKey = @JobKey;
-        """;
-    write.Parameters.AddWithValue("@Flag", next ? 1 : 0);
-    write.Parameters.AddWithValue("@At", next ? now : DBNull.Value);
-    write.Parameters.AddWithValue("@UpdatedAt", now);
-    write.Parameters.AddWithValue("@JobKey", jobKey);
-    await write.ExecuteNonQueryAsync();
-
-    return new FlagToggleResult(next, next ? now : null);
-}
-
-static async Task<bool> SetRatingAsync(string dbPath, string jobKey, int? rating)
-{
-    await using var connection = new SqliteConnection($"Data Source={dbPath}");
-    await connection.OpenAsync();
-
-    await using var write = connection.CreateCommand();
-    write.CommandText = """
-        UPDATE Jobs
-        SET Rating = @Rating,
-            UpdatedAt = @UpdatedAt
-        WHERE JobKey = @JobKey;
-        """;
-    write.Parameters.AddWithValue("@Rating", (object?)rating ?? DBNull.Value);
-    write.Parameters.AddWithValue("@UpdatedAt", DateTime.UtcNow.ToString("o"));
-    write.Parameters.AddWithValue("@JobKey", jobKey);
-    return await write.ExecuteNonQueryAsync() > 0;
-}
-
-static async Task<bool> SetRemoteAsync(string dbPath, string jobKey, bool remote)
-{
-    await using var connection = new SqliteConnection($"Data Source={dbPath}");
-    await connection.OpenAsync();
-
-    await using var write = connection.CreateCommand();
-    write.CommandText = """
-        UPDATE Jobs
-        SET Remote = @Remote,
-            UpdatedAt = @UpdatedAt
-        WHERE JobKey = @JobKey;
-        """;
-    write.Parameters.AddWithValue("@Remote", remote ? 1 : 0);
-    write.Parameters.AddWithValue("@UpdatedAt", DateTime.UtcNow.ToString("o"));
-    write.Parameters.AddWithValue("@JobKey", jobKey);
-    return await write.ExecuteNonQueryAsync() > 0;
-}
-
-static JobDto MapJobDto(SqliteDataReader reader)
-{
-    DateTime? ParseDto(object? value)
-    {
-        if (value is null || value is DBNull) return null;
-        return DateTime.TryParse(Convert.ToString(value), out var dt) ? dt : null;
-    }
-
-    bool ReadBool(string column)
-    {
-        var ordinal = reader.GetOrdinal(column);
-        return !reader.IsDBNull(ordinal) && Convert.ToInt64(reader.GetValue(ordinal)) != 0;
-    }
-
-    int? ReadNullableInt(string column)
-    {
-        var ordinal = reader.GetOrdinal(column);
-        if (reader.IsDBNull(ordinal)) return null;
-        return Convert.ToInt32(reader.GetValue(ordinal));
-    }
-
-    return new JobDto
-    {
-        JobKey = reader["JobKey"]?.ToString(),
-        JobTitle = reader["JobTitle"]?.ToString(),
-        Company = reader["Company"]?.ToString(),
-        Location = reader["Location"] is DBNull ? null : reader["Location"]?.ToString(),
-        Viewed = Convert.ToInt64(reader["Viewed"]) != 0,
-        PostedDateText = reader["PostedDateText"] is DBNull ? null : reader["PostedDateText"]?.ToString(),
-        PostedDate = reader["PostedDate"] is DBNull ? null : reader["PostedDate"]?.ToString(),
-        IsTopApplicant = Convert.ToInt64(reader["IsTopApplicant"]) != 0,
-        ApplyUrl = reader["ApplyUrl"] is DBNull ? null : reader["ApplyUrl"]?.ToString(),
-        CompensationText = reader["CompensationText"] is DBNull ? null : reader["CompensationText"]?.ToString(),
-        CompSpecified = reader["CompSpecified"] is DBNull ? null : reader["CompSpecified"]?.ToString(),
-        ResumeUsed = reader["ResumeUsed"] is DBNull ? null : reader["ResumeUsed"]?.ToString(),
-        Applied = ReadBool("Applied"),
-        AppliedAt = ParseDto(reader["AppliedAt"])?.ToString("o"),
-        Ignored = ReadBool("Ignored"),
-        IgnoredAt = ParseDto(reader["IgnoredAt"])?.ToString("o"),
-        Rating = ReadNullableInt("Rating"),
-        Remote = ReadBool("Remote"),
-        CreatedAt = ParseDto(reader["CreatedAt"])?.ToString("o"),
-        RawPaste = reader["RawPaste"] is DBNull ? null : reader["RawPaste"]?.ToString(),
-    };
-}
-
-static async Task<object> ImportJobsAsync(string dbPath, List<JobDto?> jobs)
-{
-    var added = 0;
-    var skipped = 0;
-    var errors = new List<object>();
-
-    await using var connection = new SqliteConnection($"Data Source={dbPath}");
-    await connection.OpenAsync();
-
-    await using (var pragma = connection.CreateCommand())
-    {
-        pragma.CommandText = "PRAGMA busy_timeout = 5000;";
-        await pragma.ExecuteNonQueryAsync();
-    }
-
-    foreach (var job in jobs)
-    {
-        if (job is null)
-        {
-            errors.Add(new { error = "Job entry was null" });
-            continue;
-        }
-
-        var title = job.JobTitle?.Trim() ?? "";
-        var company = job.Company?.Trim() ?? "";
-        var location = job.Location?.Trim();
-        var jobKey = string.IsNullOrWhiteSpace(job.JobKey)
-            ? JobKeyBuilder.Build(title, company, location)
-            : job.JobKey.Trim();
-
-        if (string.IsNullOrWhiteSpace(jobKey) || string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(company))
-        {
-            errors.Add(new { jobKey, error = "JobTitle and Company are required" });
-            continue;
-        }
-
-        // Recompute key from editable fields so preview edits stick.
-        jobKey = JobKeyBuilder.Build(title, company, location);
-        if (string.IsNullOrWhiteSpace(jobKey))
-        {
-            errors.Add(new { jobTitle = title, error = "Could not build JobKey" });
-            continue;
-        }
-
-        try
-        {
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                INSERT OR IGNORE INTO Jobs (
-                    JobKey, JobTitle, Company, Location, Viewed, PostedDateText, PostedDate,
-                    IsTopApplicant, ApplyUrl, CompensationText, CompSpecified, ResumeUsed,
-                    Applied, AppliedAt, Ignored, IgnoredAt, Rating, Remote, RawPaste, CreatedAt, UpdatedAt
-                ) VALUES (
-                    @JobKey, @JobTitle, @Company, @Location, @Viewed, @PostedDateText, @PostedDate,
-                    @IsTopApplicant, @ApplyUrl, @CompensationText, @CompSpecified, @ResumeUsed,
-                    @Applied, @AppliedAt, @Ignored, @IgnoredAt, @Rating, @Remote, @RawPaste, @Now, @Now
-                );
-                """;
-
-            var now = DateTime.UtcNow.ToString("o");
-            var applied = job.Applied || !string.IsNullOrWhiteSpace(job.AppliedAt);
-            var ignored = job.Ignored || !string.IsNullOrWhiteSpace(job.IgnoredAt);
-            var rating = job.Rating is >= 1 and <= 10 ? job.Rating : null;
-            command.Parameters.AddWithValue("@JobKey", jobKey);
-            command.Parameters.AddWithValue("@JobTitle", title);
-            command.Parameters.AddWithValue("@Company", company);
-            command.Parameters.AddWithValue("@Location", (object?)location ?? DBNull.Value);
-            command.Parameters.AddWithValue("@Viewed", job.Viewed ? 1 : 0);
-            command.Parameters.AddWithValue("@PostedDateText", (object?)job.PostedDateText ?? DBNull.Value);
-            command.Parameters.AddWithValue("@PostedDate", (object?)job.PostedDate ?? DBNull.Value);
-            command.Parameters.AddWithValue("@IsTopApplicant", job.IsTopApplicant ? 1 : 0);
-            command.Parameters.AddWithValue("@ApplyUrl", (object?)job.ApplyUrl ?? DBNull.Value);
-            command.Parameters.AddWithValue("@CompensationText", (object?)job.CompensationText ?? DBNull.Value);
-            command.Parameters.AddWithValue("@CompSpecified", (object?)job.CompSpecified ?? DBNull.Value);
-            command.Parameters.AddWithValue("@ResumeUsed", (object?)job.ResumeUsed ?? DBNull.Value);
-            command.Parameters.AddWithValue("@Applied", applied ? 1 : 0);
-            command.Parameters.AddWithValue("@AppliedAt", applied
-                ? (object?)(string.IsNullOrWhiteSpace(job.AppliedAt) ? now : job.AppliedAt)
-                : DBNull.Value);
-            command.Parameters.AddWithValue("@Ignored", ignored ? 1 : 0);
-            command.Parameters.AddWithValue("@IgnoredAt", ignored
-                ? (object?)(string.IsNullOrWhiteSpace(job.IgnoredAt) ? now : job.IgnoredAt)
-                : DBNull.Value);
-            command.Parameters.AddWithValue("@Rating", (object?)rating ?? DBNull.Value);
-            command.Parameters.AddWithValue("@Remote", job.Remote ? 1 : 0);
-            command.Parameters.AddWithValue("@RawPaste", (object?)job.RawPaste ?? DBNull.Value);
-            command.Parameters.AddWithValue("@Now", now);
-
-            var affected = await command.ExecuteNonQueryAsync();
-            if (affected > 0)
-                added++;
-            else
-                skipped++;
-        }
-        catch (Exception ex)
-        {
-            // PK / constraint failures count as skipped so first-write wins.
-            if (ex.Message.Contains("UNIQUE", StringComparison.OrdinalIgnoreCase) ||
-                ex.Message.Contains("PRIMARY KEY", StringComparison.OrdinalIgnoreCase) ||
-                ex.Message.Contains("constraint", StringComparison.OrdinalIgnoreCase))
-            {
-                skipped++;
-            }
-            else
-            {
-                errors.Add(new { jobKey, error = ex.Message });
-            }
-        }
-    }
-
-    return new { added, skipped, errors, total = jobs.Count };
-}
-
-static bool IsAuthorized(HttpRequest http, string expectedKey)
-{
-    // Empty key = open (local only). Production should set CJM_APPLY_API_KEY.
-    if (string.IsNullOrWhiteSpace(expectedKey))
+    if (string.IsNullOrWhiteSpace(configuredKey))
         return true;
 
-    if (http.Headers.TryGetValue("X-Api-Key", out var header) &&
-        string.Equals(header.ToString(), expectedKey, StringComparison.Ordinal))
-        return true;
+    if (!request.Headers.TryGetValue("X-Api-Key", out var provided))
+        return false;
 
-    var auth = http.Headers.Authorization.ToString();
-    if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(auth["Bearer ".Length..].Trim(), expectedKey, StringComparison.Ordinal))
-        return true;
-
-    return false;
-}
-
-static void EnsureDatabase(string dbPath)
-{
-    var dir = Path.GetDirectoryName(dbPath);
-    if (!string.IsNullOrWhiteSpace(dir))
-        Directory.CreateDirectory(dir);
-
-    // Azure Files + overlapping Container App revisions can briefly contend on the
-    // same SQLite file; retry instead of crashing the process on startup.
-    const int maxAttempts = 8;
-    for (var attempt = 1; attempt <= maxAttempts; attempt++)
-    {
-        try
-        {
-            using var connection = new SqliteConnection($"Data Source={dbPath}");
-            connection.Open();
-
-            using (var pragma = connection.CreateCommand())
-            {
-                pragma.CommandText = "PRAGMA busy_timeout = 15000;";
-                pragma.ExecuteNonQuery();
-            }
-
-            using var command = connection.CreateCommand();
-            command.CommandText = """
-                CREATE TABLE IF NOT EXISTS Jobs (
-                    JobKey            TEXT NOT NULL PRIMARY KEY,
-                    JobTitle          TEXT NOT NULL,
-                    Company           TEXT NOT NULL,
-                    Location          TEXT NULL,
-                    Viewed            INTEGER NOT NULL DEFAULT 0,
-                    PostedDateText    TEXT NULL,
-                    PostedDate        TEXT NULL,
-                    IsTopApplicant    INTEGER NOT NULL DEFAULT 0,
-                    ApplyUrl          TEXT NULL,
-                    CompensationText  TEXT NULL,
-                    CompSpecified     TEXT NULL,
-                    ResumeUsed        TEXT NULL,
-                    Applied           INTEGER NOT NULL DEFAULT 0,
-                    AppliedAt         TEXT NULL,
-                    Ignored           INTEGER NOT NULL DEFAULT 0,
-                    IgnoredAt         TEXT NULL,
-                    Rating            INTEGER NULL,
-                    Remote            INTEGER NOT NULL DEFAULT 0,
-                    RawPaste          TEXT NULL,
-                    CreatedAt         TEXT NOT NULL,
-                    UpdatedAt         TEXT NOT NULL
-                );
-                """;
-            command.ExecuteNonQuery();
-
-            EnsureColumn(connection, "Applied", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "Ignored", "INTEGER NOT NULL DEFAULT 0");
-            EnsureColumn(connection, "IgnoredAt", "TEXT NULL");
-            EnsureColumn(connection, "Rating", "INTEGER NULL");
-            EnsureColumn(connection, "Remote", "INTEGER NOT NULL DEFAULT 0");
-            return;
-        }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 5 && attempt < maxAttempts)
-        {
-            Thread.Sleep(TimeSpan.FromSeconds(attempt));
-        }
-    }
-}
-
-static void EnsureColumn(SqliteConnection connection, string columnName, string columnDef)
-{
-    using var check = connection.CreateCommand();
-    check.CommandText = "PRAGMA table_info(Jobs);";
-    using var reader = check.ExecuteReader();
-    while (reader.Read())
-    {
-        if (string.Equals(reader.GetString(1), columnName, StringComparison.OrdinalIgnoreCase))
-            return;
-    }
-
-    reader.Close();
-    using var alter = connection.CreateCommand();
-    alter.CommandText = $"ALTER TABLE Jobs ADD COLUMN {columnName} {columnDef};";
-    alter.ExecuteNonQuery();
+    return string.Equals(provided.ToString(), configuredKey, StringComparison.Ordinal);
 }
 
 static async Task<object> ExecuteSqlAsync(
@@ -565,7 +220,6 @@ static async Task<object> ExecuteSqlAsync(
         await pragma.ExecuteNonQueryAsync();
     }
 
-    // Allow multiple statements separated by semicolons; last result wins for response shape.
     var batches = SplitStatements(sql);
     object? last = null;
 
@@ -646,7 +300,6 @@ static bool StartsWithKeyword(string sql, string keyword) =>
 
 static List<string> SplitStatements(string sql)
 {
-    // Simple split on semicolons outside quotes — enough for relay use.
     var list = new List<string>();
     var current = new System.Text.StringBuilder();
     var inSingle = false;
@@ -679,8 +332,6 @@ static List<string> SplitStatements(string sql)
     return list.Count > 0 ? list : [sql.Trim()];
 }
 
-internal sealed record FlagToggleResult(bool Value, string? At);
-
 internal sealed record SqliteOptions(string DbPath, string ApiKey);
 
 internal sealed class SqlRequest
@@ -696,39 +347,7 @@ internal sealed class ParseRequest
 
 internal sealed class ImportRequest
 {
-    public List<JobDto?>? Jobs { get; set; }
+    public List<JobDto>? Jobs { get; set; }
 }
 
-internal sealed class RatingRequest
-{
-    public int? Rating { get; set; }
-}
-
-internal sealed class RemoteRequest
-{
-    public bool Remote { get; set; }
-}
-
-internal sealed class JobDto
-{
-    public string? JobKey { get; set; }
-    public string? JobTitle { get; set; }
-    public string? Company { get; set; }
-    public string? Location { get; set; }
-    public bool Viewed { get; set; }
-    public string? PostedDateText { get; set; }
-    public string? PostedDate { get; set; }
-    public bool IsTopApplicant { get; set; }
-    public string? ApplyUrl { get; set; }
-    public string? CompensationText { get; set; }
-    public string? CompSpecified { get; set; }
-    public string? ResumeUsed { get; set; }
-    public bool Applied { get; set; }
-    public string? AppliedAt { get; set; }
-    public bool Ignored { get; set; }
-    public string? IgnoredAt { get; set; }
-    public int? Rating { get; set; }
-    public bool Remote { get; set; }
-    public string? CreatedAt { get; set; }
-    public string? RawPaste { get; set; }
-}
+public partial class Program;
