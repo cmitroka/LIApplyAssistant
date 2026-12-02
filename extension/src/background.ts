@@ -1,0 +1,261 @@
+import { ApiError, importJobs, parseHtml, updateJob } from './api';
+import { showBadge } from './feedback';
+import { activeSettingsFromStore, loadSettings, loadStore, saveStore } from './settings';
+import type {
+  ExtensionRequest,
+  ExtensionResponse,
+  ImportResponse,
+} from './types';
+
+function isLinkedInJobsUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.hostname.endsWith('linkedin.com') &&
+      parsed.pathname.includes('/jobs')
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function getActiveTab(): Promise<chrome.tabs.Tab> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) throw new Error('No active tab.');
+  return tab;
+}
+
+async function ensureContentScript(tabId: number): Promise<void> {
+  try {
+    const ping = (await chrome.tabs.sendMessage(tabId, {
+      type: 'PING_CONTENT',
+    })) as ExtensionResponse;
+    if (ping.ok) return;
+  } catch {
+    // Not injected yet (common after Load unpacked / extension reload).
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: ['content.js'],
+  });
+}
+
+async function sendToTab<T = unknown>(
+  tabId: number,
+  message: ExtensionRequest,
+): Promise<{ ok: true; message?: string; detail?: T } | { ok: false; error: string }> {
+  await ensureContentScript(tabId);
+  try {
+    return (await chrome.tabs.sendMessage(tabId, message)) as ExtensionResponse & {
+      detail?: T;
+    };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      error: `Could not reach the page script (${detail}). Refresh the tab and try again.`,
+    };
+  }
+}
+
+async function notifyPage(
+  tabId: number | undefined,
+  message: string,
+  ok: boolean,
+): Promise<void> {
+  await showBadge(ok);
+  if (!tabId) return;
+  await sendToTab(tabId, { type: 'SHOW_TOAST', message, ok });
+}
+
+function formatImportMessage(result: ImportResponse): string {
+  const totalTouched = result.added + result.updated;
+  return `Imported ${totalTouched} jobs (${result.added} new)`;
+}
+
+async function handleImportPageJobs(tab: chrome.tabs.Tab): Promise<ExtensionResponse> {
+  if (!isLinkedInJobsUrl(tab.url)) {
+    return { ok: false, error: 'Not a LinkedIn jobs page.' };
+  }
+
+  const settings = await loadSettings();
+  const capture = await sendToTab<{ html: string }>(tab.id!, { type: 'IMPORT_PAGE_JOBS' });
+  if (!capture.ok) return capture;
+
+  const html = capture.detail?.html ?? '';
+  if (!html.trim()) {
+    return { ok: false, error: 'Content script returned empty HTML.' };
+  }
+
+  const parsed = await parseHtml(settings, html);
+  if (!parsed.jobs?.length) {
+    return {
+      ok: false,
+      error: 'Parser found no jobs with a LinkedIn job id on this page.',
+    };
+  }
+
+  const result = await importJobs(settings, parsed.jobs);
+  return {
+    ok: true,
+    message: formatImportMessage(result),
+    detail: result,
+  };
+}
+
+async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<ExtensionResponse> {
+  if (!isLinkedInJobsUrl(tab.url)) {
+    return { ok: false, error: 'Not a LinkedIn jobs page.' };
+  }
+
+  const settings = await loadSettings();
+  const capture = await sendToTab<{
+    linkedInJobId: string;
+    jobDescription: string;
+    jobTitle: string | null;
+    company: string | null;
+    postedDateText: string | null;
+    applyCount: number | null;
+    remote: boolean | null;
+  }>(tab.id!, { type: 'SAVE_OPEN_DESCRIPTION' });
+  if (!capture.ok) return capture;
+
+  const detail = capture.detail;
+  if (!detail?.linkedInJobId || !detail.jobDescription) {
+    return { ok: false, error: 'Missing job id or description from the page.' };
+  }
+
+  try {
+    const patch: {
+      jobDescription: string;
+      postedDateText?: string;
+      applyCount?: number;
+      remote?: boolean;
+    } = {
+      jobDescription: detail.jobDescription,
+    };
+    if (detail.postedDateText) patch.postedDateText = detail.postedDateText;
+    if (detail.applyCount != null && Number.isFinite(detail.applyCount)) {
+      patch.applyCount = detail.applyCount;
+    }
+    if (detail.remote != null) patch.remote = detail.remote;
+
+    const updated = await updateJob(settings, detail.linkedInJobId, patch);
+    const company = updated.company ?? detail.company ?? 'Unknown';
+    const title = updated.jobTitle ?? detail.jobTitle ?? detail.linkedInJobId;
+    const apps =
+      updated.applyCount != null
+        ? updated.applyCount
+        : (detail.applyCount ?? null);
+    const appsNote = apps != null ? ` · Apps ${apps}` : '';
+    return {
+      ok: true,
+      message: `Saved description — ${company} / ${title}${appsNote}`,
+      detail: updated,
+    };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      return {
+        ok: false,
+        error: 'Job not in JobGrid — import first (Alt+Shift+A)',
+      };
+    }
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+async function runCommand(
+  handler: (tab: chrome.tabs.Tab) => Promise<ExtensionResponse>,
+): Promise<void> {
+  let tabId: number | undefined;
+  try {
+    const tab = await getActiveTab();
+    tabId = tab.id;
+    const result = await handler(tab);
+    if (result.ok) {
+      await notifyPage(tabId, result.message ?? 'OK', true);
+    } else {
+      await notifyPage(tabId, result.error, false);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await notifyPage(tabId, message, false);
+  }
+}
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === 'import-jobs') {
+    void runCommand(handleImportPageJobs);
+    return;
+  }
+  if (command === 'save-description') {
+    void runCommand(handleSaveOpenDescription);
+  }
+});
+
+chrome.runtime.onMessage.addListener(
+  (message: ExtensionRequest, _sender, sendResponse: (response: ExtensionResponse) => void) => {
+    void (async () => {
+      try {
+        switch (message.type) {
+          case 'GET_SETTINGS': {
+            const store = await loadStore();
+            sendResponse({
+              ok: true,
+              store,
+              settings: activeSettingsFromStore(store),
+            });
+            return;
+          }
+          case 'SAVE_SETTINGS': {
+            const store = await saveStore(message.store);
+            sendResponse({
+              ok: true,
+              store,
+              settings: activeSettingsFromStore(store),
+            });
+            return;
+          }
+          case 'IMPORT_PAGE_JOBS': {
+            const tab = await getActiveTab();
+            const result = await handleImportPageJobs(tab);
+            if (result.ok) await notifyPage(tab.id, result.message ?? 'OK', true);
+            else await notifyPage(tab.id, result.error, false);
+            sendResponse(result);
+            return;
+          }
+          case 'SAVE_OPEN_DESCRIPTION': {
+            const tab = await getActiveTab();
+            const result = await handleSaveOpenDescription(tab);
+            if (result.ok) await notifyPage(tab.id, result.message ?? 'OK', true);
+            else await notifyPage(tab.id, result.error, false);
+            sendResponse(result);
+            return;
+          }
+          case 'PING_CONTENT': {
+            const tab = await getActiveTab();
+            if (!tab.id) {
+              sendResponse({ ok: false, error: 'No active tab.' });
+              return;
+            }
+            sendResponse(await sendToTab(tab.id, { type: 'PING_CONTENT' }));
+            return;
+          }
+          default:
+            sendResponse({ ok: false, error: 'Unknown message type.' });
+        }
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    })();
+    return true;
+  },
+);

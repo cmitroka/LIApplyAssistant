@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JobGrid extension settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>JobGrid settings</h1>
+      <p class="lede">
+        Choose which environment the extension uses. Each environment keeps its own API URL and key.
+      </p>
+
+      <form id="settingsForm">
+        <fieldset class="env-picker">
+          <legend>Active environment</legend>
+          <label class="radio">
+            <input type="radio" name="activeEnvironment" value="dev" />
+            Dev
+          </label>
+          <label class="radio">
+            <input type="radio" name="activeEnvironment" value="prod" />
+            Prod
+          </label>
+        </fieldset>
+
+        <section class="env-card" data-env="dev">
+          <h2>Dev</h2>
+          <label>
+            API base URL
+            <input
+              id="devApiBaseUrl"
+              name="devApiBaseUrl"
+              type="url"
+              required
+              placeholder="http://127.0.0.1:5088"
+              autocomplete="off"
+            />
+          </label>
+          <label>
+            API key
+            <input
+              id="devApiKey"
+              name="devApiKey"
+              type="password"
+              placeholder="X-Api-Key value"
+              autocomplete="off"
+            />
+          </label>
+        </section>
+
+        <section class="env-card" data-env="prod">
+          <h2>Prod</h2>
+          <label>
+            API base URL
+            <input
+              id="prodApiBaseUrl"
+              name="prodApiBaseUrl"
+              type="url"
+              required
+              placeholder="https://mango-meadow-046541c0f.4.azurestaticapps.net"
+              autocomplete="off"
+            />
+          </label>
+          <label>
+            API key
+            <input
+              id="prodApiKey"
+              name="prodApiKey"
+              type="password"
+              placeholder="X-Api-Key value"
+              autocomplete="off"
+            />
+          </label>
+        </section>
+
+        <div class="actions">
+          <button type="submit">Save</button>
+          <button id="resetDefaults" type="button" class="secondary">Reset defaults</button>
+        </div>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <script src="options.js"></script>
+  </body>
+</html>

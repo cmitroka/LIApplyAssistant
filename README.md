@@ -78,6 +78,11 @@ Routes:
 
 - `/` — Paste & Parse (ingest)
 - `/jobs` — Job Grid (saved jobs, sort, Applied toggle)
+- `/jobs/:linkedInJobId/description` — saved job description
+
+## Chrome extension (`extension/`)
+
+Captures LinkedIn job-search HTML and open job descriptions into the same API. Build and load unpacked from `extension/dist` — see [extension/README.md](extension/README.md).
 
 ## Solution layout
 
@@ -86,6 +91,7 @@ Routes:
 | `CjmApply.Core`     | Shared `JobRecord`, LinkedIn paste/HTML parser |
 | `CjmApplyApi`       | HTTP API (parse, import, jobs, SQL)            |
 | `web`               | Angular JobGrid SPA                            |
+| `extension`         | Chrome extension (LinkedIn → API capture)      |
 
 ## Typical workflow
 

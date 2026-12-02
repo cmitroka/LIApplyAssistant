@@ -56,4 +56,8 @@ export interface JobUpdateRequest {
   applyCount?: number;
   rating?: number | null;
   jobDescription?: string | null;
+  postedDateText?: string | null;
+  resumeUsed?: string | null;
+  jobTitle?: string | null;
+  location?: string | null;
 }

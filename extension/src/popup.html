@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JobGrid</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="panel">
+      <header>
+        <h1>JobGrid</h1>
+        <p class="sub">Capture from LinkedIn jobs pages</p>
+      </header>
+
+      <button id="importJobs" type="button">Import jobs from this page</button>
+      <button id="saveDescription" type="button" class="secondary">
+        Save open job description
+      </button>
+      <button id="openOptions" type="button" class="linkish">Settings</button>
+      <button id="openShortcuts" type="button" class="linkish">Keyboard shortcuts…</button>
+
+      <pre id="shortcuts" class="shortcuts" aria-live="polite"></pre>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

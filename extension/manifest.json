@@ -1,0 +1,66 @@
+{
+  "manifest_version": 3,
+  "name": "JobGrid LinkedIn Capture",
+  "version": "0.2.3",
+  "description": "Send LinkedIn job cards and descriptions to your JobGrid API.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://www.linkedin.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "JobGrid",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "import-jobs": {
+      "suggested_key": {
+        "default": "Alt+Shift+A",
+        "windows": "Ctrl+Shift+A",
+        "mac": "Alt+Shift+A"
+      },
+      "description": "Import jobs from this page"
+    },
+    "save-description": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "windows": "Ctrl+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Save open job description"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.linkedin.com/jobs/*",
+        "https://www.linkedin.com/jobs*",
+        "https://*.linkedin.com/jobs/*",
+        "https://*.linkedin.com/jobs*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

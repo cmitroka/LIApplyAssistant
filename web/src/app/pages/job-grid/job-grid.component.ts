@@ -12,6 +12,7 @@ type SortKey =
   | 'rating'
   | 'remote'
   | 'applyCount'
+  | 'resumeUsed'
   | 'applied'
   | 'appliedAt'
   | 'ignored'
@@ -151,20 +152,19 @@ export class JobGridComponent implements OnInit {
     this.patchJob(job, { rating }, 'Could not update Rating.');
   }
 
-  setApplyCount(job: JobDto, raw: string): void {
-    const trimmed = raw.trim();
-    const applyCount = trimmed === '' ? 0 : Number(trimmed);
-    if (!Number.isInteger(applyCount) || applyCount < 0) return;
-    if ((job.applyCount || 0) === applyCount) return;
-    this.patchJob(job, { applyCount }, 'Could not update Apply count.');
-  }
-
   hasDescription(job: JobDto): boolean {
     return !!job.jobDescription?.trim();
   }
 
   descriptionHref(job: JobDto): string {
     return `/jobs/${encodeURIComponent(job.linkedInJobId?.trim() || '')}/description`;
+  }
+
+  /** Compact 3-char label for the Resume column; full value in title. */
+  resumeLabel(job: JobDto): string {
+    const value = job.resumeUsed?.trim() ?? '';
+    if (!value) return '—';
+    return value.length <= 3 ? value : value.slice(0, 3);
   }
 
   private patchJob(job: JobDto, patch: JobUpdateRequest, fallbackError: string): void {
@@ -190,6 +190,9 @@ export class JobGridComponent implements OnInit {
                   applyCount: Number(res.applyCount) || 0,
                   jobDescription: res.jobDescription ?? null,
                   jobDescriptionCapturedAt: res.jobDescriptionCapturedAt ?? null,
+                  resumeUsed: res.resumeUsed ?? null,
+                  jobTitle: res.jobTitle ?? row.jobTitle,
+                  location: res.location ?? row.location,
                 }
               : row,
           ),
@@ -242,6 +245,8 @@ export class JobGridComponent implements OnInit {
         return job.location ?? '';
       case 'postedDateText':
         return job.postedDateText ?? '';
+      case 'resumeUsed':
+        return job.resumeUsed ?? '';
       default:
         return '';
     }
