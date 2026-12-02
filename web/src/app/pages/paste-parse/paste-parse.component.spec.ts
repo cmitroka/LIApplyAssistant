@@ -91,7 +91,7 @@ describe('PasteParseComponent', () => {
     expect(component.allSelected()).toBeTrue();
     expect(job.id).toMatch(/^row-/);
     expect(job.selected).toBeTrue();
-    expect(job.jobKey).toBe('');
+    expect(job.linkedInJobId).toBe('');
     expect(job.viewed).toBeTrue();
     expect(job.compensationText).toContain('$140K');
   });
@@ -197,7 +197,7 @@ describe('PasteParseComponent', () => {
       count: 1,
       jobs: [
         {
-          jobKey: 'designer-northstar-austin',
+          linkedInJobId: 'designer-northstar-austin',
           jobTitle: 'Designer',
           company: 'Northstar',
           location: 'Austin, TX',
@@ -214,19 +214,26 @@ describe('PasteParseComponent', () => {
     const req = http.expectOne('http://127.0.0.1:5088/api/jobs/import');
     expect(req.request.body.jobs).toEqual([
       jasmine.objectContaining({
-        jobKey: 'designer-northstar-austin',
+        linkedInJobId: 'designer-northstar-austin',
         jobTitle: 'Designer',
         company: 'Northstar',
         remote: false,
         rating: null,
+        applyCount: 0,
       }),
     ]);
     expect(req.request.body.jobs[0].id).toBeUndefined();
     expect(req.request.body.jobs[0].selected).toBeUndefined();
-    req.flush({ added: 1, skipped: 0, total: 1, errors: [] });
+    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, errors: [] });
 
     expect(component.saving()).toBeFalse();
-    expect(component.importResult()).toEqual({ added: 1, skipped: 0, total: 1, errors: [] });
+    expect(component.importResult()).toEqual({
+      added: 1,
+      updated: 0,
+      skipped: 0,
+      total: 1,
+      errors: [],
+    });
 
     component.closeModal();
     expect(component.importResult()).toBeNull();

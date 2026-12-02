@@ -12,7 +12,7 @@ describe('JobGridComponent', () => {
 
   const sampleJobs: JobDto[] = [
     {
-      jobKey: 'JOB1',
+      linkedInJobId: 'JOB1',
       jobTitle: 'Director - AI-First Development',
       company: 'Las Vegas Sands Corp.',
       location: 'United States (Remote)',
@@ -25,10 +25,11 @@ describe('JobGridComponent', () => {
       ignored: false,
       remote: true,
       rating: null,
+      applyCount: 2,
       createdAt: new Date(Date.now() - 90 * 60_000).toISOString(),
     },
     {
-      jobKey: 'JOB2',
+      linkedInJobId: 'JOB2',
       jobTitle: 'Applied Role',
       company: 'Acme',
       location: 'Remote',
@@ -42,10 +43,11 @@ describe('JobGridComponent', () => {
       ignored: false,
       remote: false,
       rating: 9,
+      applyCount: 0,
       createdAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
     },
     {
-      jobKey: 'JOB3',
+      linkedInJobId: 'JOB3',
       jobTitle: 'Ignored Role',
       company: 'Other Co',
       location: 'Austin, TX',
@@ -59,6 +61,7 @@ describe('JobGridComponent', () => {
       ignoredAt: '2026-11-21T12:00:00.000Z',
       remote: false,
       rating: 3,
+      applyCount: 1,
       createdAt: new Date(Date.now() - 30_000).toISOString(),
     },
   ];
@@ -254,18 +257,18 @@ describe('JobGridComponent', () => {
     expect(component.sortedJobs()[0].rating).toBe(9);
 
     component.sortBy('appliedAt');
-    expect(component.sortedJobs()[0].jobKey).toBe('JOB2');
+    expect(component.sortedJobs()[0].linkedInJobId).toBe('JOB2');
 
     component.sortBy('ignoredAt');
-    expect(component.sortedJobs()[0].jobKey).toBe('JOB3');
+    expect(component.sortedJobs()[0].linkedInJobId).toBe('JOB3');
 
     component.sortBy('age');
     expect(component.sortAsc()).toBeFalse();
-    expect(component.sortedJobs()[0].jobKey).toBe('JOB3');
+    expect(component.sortedJobs()[0].linkedInJobId).toBe('JOB3');
 
     component.sortBy('age');
     expect(component.sortAsc()).toBeTrue();
-    expect(component.sortedJobs()[0].jobKey).toBe('JOB2');
+    expect(component.sortedJobs()[0].linkedInJobId).toBe('JOB2');
 
     // Unknown sort key hits the default branch and keeps a stable order by empty values.
     component.sortKey.set('unknown' as never);
@@ -274,14 +277,16 @@ describe('JobGridComponent', () => {
     expect(
       component
         .sortedJobs()
-        .map((j) => j.jobKey)
+        .map((j) => j.linkedInJobId)
         .sort(),
     ).toEqual(['JOB1', 'JOB2', 'JOB3']);
 
     // Invalid timestamps coerce to 0 in numeric sort columns.
     component.jobs.update((rows) =>
       rows.map((row) =>
-        row.jobKey === 'JOB2' ? { ...row, appliedAt: 'not-a-date', createdAt: 'also-bad' } : row,
+        row.linkedInJobId === 'JOB2'
+          ? { ...row, appliedAt: 'not-a-date', createdAt: 'also-bad' }
+          : row,
       ),
     );
     component.sortBy('appliedAt');
@@ -290,40 +295,46 @@ describe('JobGridComponent', () => {
     expect(component.sortedJobs().length).toBe(3);
   });
 
-  it('toggles Applied for a row', () => {
+  it('updates Applied for a row', () => {
     flushJobs();
     component.setFilter('all');
     fixture.detectChanges();
 
-    const appliedJob = component.jobs().find((j) => j.jobKey === 'JOB2')!;
-    component.toggleApplied(appliedJob);
+    const appliedJob = component.jobs().find((j) => j.linkedInJobId === 'JOB2')!;
+    component.onAppliedChange(appliedJob, false);
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB2/applied/toggle');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB2');
     expect(req.request.method).toBe('POST');
-    req.flush({ jobKey: 'JOB2', applied: false, appliedAt: null });
+    expect(req.request.body).toEqual({ applied: false });
+    req.flush({
+      ...appliedJob,
+      applied: false,
+      appliedAt: null,
+    });
     fixture.detectChanges();
 
-    expect(component.jobs().find((j) => j.jobKey === 'JOB2')?.applied).toBeFalse();
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB2')?.applied).toBeFalse();
   });
 
-  it('toggles Ignored for a row', () => {
+  it('updates Ignored for a row', () => {
     flushJobs();
-    const exploreJob = component.jobs().find((j) => j.jobKey === 'JOB1')!;
-    component.toggleIgnored(exploreJob);
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
+    component.onIgnoredChange(exploreJob, true);
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/ignored/toggle');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
+    expect(req.request.body).toEqual({ ignored: true });
     req.flush({
-      jobKey: 'JOB1',
+      ...exploreJob,
       ignored: true,
       ignoredAt: '2026-11-26T12:00:00.000Z',
     });
     fixture.detectChanges();
 
-    expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.ignored).toBeTrue();
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.ignored).toBeTrue();
     expect(component.exploreCount()).toBe(0);
   });
 
-  it('shows Rating and checkbox columns and hides Compensation', () => {
+  it('shows Rating, Apps, and checkbox columns and hides Compensation', () => {
     flushJobs();
     const element: HTMLElement = fixture.nativeElement;
     const headers = Array.from(element.querySelectorAll('th')).map((th) =>
@@ -331,14 +342,31 @@ describe('JobGridComponent', () => {
     );
 
     expect(headers.some((h) => h?.includes('Remote'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('Apps'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Rating'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Applied'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Ignore'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Compensation'))).toBeFalse();
     expect(element.querySelector('.rating-select')).not.toBeNull();
+    expect(element.querySelector('#apply-count-JOB1')).not.toBeNull();
+    expect((element.querySelector('#apply-count-JOB1') as HTMLInputElement).value).toBe('2');
     expect(element.querySelector('#remote-JOB1')).not.toBeNull();
     expect(element.querySelector('#applied-JOB1')).not.toBeNull();
     expect(element.querySelector('#ignore-JOB1')).not.toBeNull();
+  });
+
+  it('updates Apply count from the number input', () => {
+    flushJobs();
+    const job = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
+    component.setApplyCount(job, '147');
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({ applyCount: 147 });
+    req.flush({ ...job, applyCount: 147 });
+    fixture.detectChanges();
+
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.applyCount).toBe(147);
   });
 
   it('renders Remote, Applied, and Ignore as checkboxes with saved state', () => {
@@ -367,29 +395,29 @@ describe('JobGridComponent', () => {
 
   it('updates Remote for a row', () => {
     flushJobs();
-    const exploreJob = component.jobs().find((j) => j.jobKey === 'JOB1')!;
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
     expect(exploreJob.remote).toBeTrue();
     component.setRemote(exploreJob, false);
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/remote');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
     expect(req.request.body).toEqual({ remote: false });
-    req.flush({ jobKey: 'JOB1', remote: false });
+    req.flush({ ...exploreJob, remote: false });
     fixture.detectChanges();
 
-    expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.remote).toBeFalse();
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.remote).toBeFalse();
   });
 
   it('updates Rating for a row', () => {
     flushJobs();
-    const exploreJob = component.jobs().find((j) => j.jobKey === 'JOB1')!;
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
     component.setRating(exploreJob, '7');
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/rating');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
     expect(req.request.body).toEqual({ rating: 7 });
-    req.flush({ jobKey: 'JOB1', rating: 7 });
+    req.flush({ ...exploreJob, rating: 7 });
     fixture.detectChanges();
 
-    expect(component.jobs().find((j) => j.jobKey === 'JOB1')?.rating).toBe(7);
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.rating).toBe(7);
   });
 
   it('surfaces load errors from the API', () => {
@@ -411,11 +439,11 @@ describe('JobGridComponent', () => {
     expect(component.error()).toBe('upstream down');
   });
 
-  it('surfaces toggle errors from the API', () => {
+  it('surfaces Applied update errors from the API', () => {
     flushJobs();
-    component.toggleApplied(component.jobs()[0]);
+    component.onAppliedChange(component.jobs()[0], true);
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/applied/toggle');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
     req.flush({ error: 'not found' }, { status: 404, statusText: 'Not Found' });
     fixture.detectChanges();
 
@@ -423,11 +451,11 @@ describe('JobGridComponent', () => {
     expect(component.togglingKey()).toBeNull();
   });
 
-  it('surfaces Ignored toggle errors and clears the in-flight key', () => {
+  it('surfaces Ignored update errors and clears the in-flight key', () => {
     flushJobs();
-    component.toggleIgnored(component.jobs()[0]);
+    component.onIgnoredChange(component.jobs()[0], true);
 
-    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1/ignored/toggle');
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
     req.flush({ error: 'busy' }, { status: 500, statusText: 'Server Error' });
     fixture.detectChanges();
 
@@ -465,15 +493,15 @@ describe('JobGridComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Nothing in the database yet');
   });
 
-  it('ignores toggle clicks without a job key or while another toggle is in flight', () => {
+  it('ignores updates without a job key or while another update is in flight', () => {
     flushJobs();
-    component.toggleApplied({ ...sampleJobs[0], jobKey: '   ' });
-    component.toggleIgnored({ ...sampleJobs[0], jobKey: '' });
+    component.onAppliedChange({ ...sampleJobs[0], linkedInJobId: '   ' }, true);
+    component.onIgnoredChange({ ...sampleJobs[0], linkedInJobId: '' }, true);
     http.expectNone(() => true);
 
     component.togglingKey.set('BUSY');
-    component.toggleIgnored(sampleJobs[0]);
-    component.toggleApplied(sampleJobs[0]);
+    component.onIgnoredChange(sampleJobs[0], true);
+    component.onAppliedChange(sampleJobs[0], true);
     http.expectNone(() => true);
 
     expect(component.togglingKey()).toBe('BUSY');

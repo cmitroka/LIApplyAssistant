@@ -16,7 +16,7 @@
         <p class="errors__label">{{ result.errors.length }} could not be processed:</p>
         <ul>
           @for (err of result.errors; track $index) {
-            <li>{{ err.jobTitle || err.jobKey || 'Job' }} — {{ err.error }}</li>
+            <li>{{ err.jobTitle || err.linkedInJobId || 'Job' }} — {{ err.error }}</li>
           }
         </ul>
       </div>

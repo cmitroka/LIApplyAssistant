@@ -9,6 +9,7 @@ describe('ResultModalComponent', () => {
 
   const result: ImportResponse = {
     added: 2,
+    updated: 0,
     skipped: 1,
     total: 3,
     errors: [{ jobTitle: 'Designer', error: 'database locked' }],

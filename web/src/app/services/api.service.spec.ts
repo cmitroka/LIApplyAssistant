@@ -55,6 +55,7 @@ describe('ApiService', () => {
         applied: false,
         ignored: false,
         remote: false,
+        applyCount: 0,
         isTopApplicant: false,
         postedDateText: '2026-01-01',
         compensationText: '100,000 - 120,000',
@@ -68,7 +69,7 @@ describe('ApiService', () => {
 
     const req = http.expectOne('http://127.0.0.1:5088/api/jobs/import');
     expect(req.request.body).toEqual({ jobs });
-    req.flush({ added: 1, skipped: 0, total: 1, errors: [] });
+    req.flush({ added: 1, updated: 0, skipped: 0, total: 1, errors: [] });
     expect(added).toBe(1);
   });
 
@@ -84,35 +85,35 @@ describe('ApiService', () => {
     expect(count).toBe(0);
   });
 
-  it('posts applied and ignored toggles for a job key', () => {
-    service.toggleApplied('ABC').subscribe();
-    const appliedReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC/applied/toggle');
+  it('posts optional job field updates to /api/jobs/{linkedInJobId}', () => {
+    service.updateJob('ABC', { applied: true, rating: 8 }).subscribe();
+    const appliedReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC');
     expect(appliedReq.request.method).toBe('POST');
-    appliedReq.flush({ jobKey: 'ABC', applied: true, appliedAt: '2026-11-26T00:00:00.000Z' });
+    expect(appliedReq.request.body).toEqual({ applied: true, rating: 8 });
+    appliedReq.flush({
+      linkedInJobId: 'ABC',
+      applied: true,
+      rating: 8,
+      remote: false,
+      ignored: false,
+      applyCount: 0,
+      viewed: false,
+      isTopApplicant: false,
+    });
 
-    service.toggleIgnored('A/B').subscribe();
-    const ignoredReq = http.expectOne('http://127.0.0.1:5088/api/jobs/A%2FB/ignored/toggle');
-    expect(ignoredReq.request.method).toBe('POST');
-    ignoredReq.flush({ jobKey: 'A/B', ignored: true, ignoredAt: '2026-11-26T00:00:00.000Z' });
-  });
-
-  it('posts rating and remote updates for a job key', () => {
-    service.setRating('ABC', 8).subscribe();
-    const ratingReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC/rating');
-    expect(ratingReq.request.method).toBe('POST');
-    expect(ratingReq.request.body).toEqual({ rating: 8 });
-    ratingReq.flush({ jobKey: 'ABC', rating: 8 });
-
-    service.setRating('ABC', null).subscribe();
-    const clearReq = http.expectOne('http://127.0.0.1:5088/api/jobs/ABC/rating');
-    expect(clearReq.request.body).toEqual({ rating: null });
-    clearReq.flush({ jobKey: 'ABC', rating: null });
-
-    service.setRemote('A/B', true).subscribe();
-    const remoteReq = http.expectOne('http://127.0.0.1:5088/api/jobs/A%2FB/remote');
-    expect(remoteReq.request.method).toBe('POST');
-    expect(remoteReq.request.body).toEqual({ remote: true });
-    remoteReq.flush({ jobKey: 'A/B', remote: true });
+    service.updateJob('A/B', { rating: null, remote: true, applyCount: 147 }).subscribe();
+    const patchReq = http.expectOne('http://127.0.0.1:5088/api/jobs/A%2FB');
+    expect(patchReq.request.body).toEqual({ rating: null, remote: true, applyCount: 147 });
+    patchReq.flush({
+      linkedInJobId: 'A/B',
+      rating: null,
+      remote: true,
+      applyCount: 147,
+      applied: false,
+      ignored: false,
+      viewed: false,
+      isTopApplicant: false,
+    });
   });
 });
 
@@ -138,6 +139,6 @@ describe('ApiService base URL', () => {
       'http://127.0.0.1:5088/api/jobs/import',
     );
     expect(req.request.body).toEqual({ jobs: [] });
-    req.flush({ added: 0, skipped: 0, total: 0, errors: [] });
+    req.flush({ added: 0, updated: 0, skipped: 0, total: 0, errors: [] });
   });
 });

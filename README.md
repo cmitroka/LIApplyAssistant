@@ -1,14 +1,14 @@
 # CJM Apply Assistant / JobGrid
 
-Shared SQLite job store (Azure Files) with a SQL relay API. Primary UI is the **Angular JobGrid SPA** (`web/`). A Windows Forms app remains for local experiments but is not the focus.
+Shared SQLite job store (Azure Files) with a SQL relay API. Primary UI is the **Angular JobGrid SPA** (`web/`).
 
 ## What it does
 
 1. Paste LinkedIn job-search **HTML** (Save Page / outerHTML) into **Paste & Parse** — plain text still works as a fallback.
 2. Server-side parse finds `job-card-component-ref-{id}` cards and extracts **Job Title**, **Company**, **Location**, **Viewed**, **Posted**, **Top applicant**, compensation, and **Apply URL** (`/jobs/view/{id}`).
-3. Build a deterministic **JobKey** = alphanumeric-only from `Title + Company + Location` (primary key; first insert wins).
-4. Review/edit rows in the preview grid, check the ones to keep, click **Add row** to insert.
-5. Duplicates (same JobKey) are skipped; a modal reports how many were added vs skipped.
+3. Each job is keyed by **linkedInJobId** (numeric LinkedIn job id from the card / URL).
+4. Review/edit rows in the preview grid, check the ones to keep, click **Add row** to upsert.
+5. Re-imports de-dupe on `linkedInJobId` (never overwrite `applied=true` with false).
 
 ## Shared SQLite on Azure (`cjm-apply-rg`)
 
@@ -33,10 +33,10 @@ Provision: `infra/provision.ps1`. Schema: `Sql/CreateSqlite.sql`. Local copy: `D
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                        | Liveness + DB path                                                                                                        |
 | `POST /api/parse`                        | Body `{ "text": "..." }` → `{ jobs, count, source }` (`html` or `text`)                                                   |
-| `POST /api/jobs/import`                  | Body `{ "jobs": [ ... ] }` → `{ added, skipped, errors, total }` (`INSERT OR IGNORE`)                                     |
-| `GET /api/jobs`                          | List saved jobs (`?take=500`)                                                                                             |
-| `POST /api/jobs/{jobKey}/applied/toggle` | Toggle `Applied` + set/clear `AppliedAt`                                                                                  |
-| `POST /api/jobs/{jobKey}/ignored/toggle` | Toggle `Ignored` + set/clear `IgnoredAt`                                                                                  |
+| `POST /api/jobs/import`                  | Body `{ "jobs": [ ... ] }` → `{ added, updated, skipped, errors, total }` (upsert by `linkedInJobId`)                     |
+| `GET /api/jobs`                          | List saved jobs (`?take=500`), includes `jobDescription`                                                                  |
+| `GET /api/jobs/{linkedInJobId}`          | Single job (404 if missing)                                                                                               |
+| `POST /api/jobs/{linkedInJobId}`         | Partial update (`applied`, `ignored`, `remote`, `rating`, `applyCount`, `jobDescription`)                                 |
 | `POST /api/sql`                          | Universal SQL relay `{ "sql", "parameters" }`                                                                             |
 | Auth                                     | Header `X-Api-Key` or `Authorization: Bearer …` (`CJM_APPLY_API_KEY`); empty key = open (local only — avoid with the SPA) |
 
@@ -81,12 +81,11 @@ Routes:
 
 ## Solution layout
 
-| Project             | Role                                                      |
-| ------------------- | --------------------------------------------------------- |
-| `CjmApply.Core`     | Shared `JobRecord`, LinkedIn paste parser, JobKey builder |
-| `CjmApplyApi`       | HTTP API (parse, import, SQL)                             |
-| `CjmApplyAssistant` | Windows Forms (optional)                                  |
-| `web`               | Angular JobGrid SPA                                       |
+| Project             | Role                                           |
+| ------------------- | ---------------------------------------------- |
+| `CjmApply.Core`     | Shared `JobRecord`, LinkedIn paste/HTML parser |
+| `CjmApplyApi`       | HTTP API (parse, import, jobs, SQL)            |
+| `web`               | Angular JobGrid SPA                            |
 
 ## Typical workflow
 
