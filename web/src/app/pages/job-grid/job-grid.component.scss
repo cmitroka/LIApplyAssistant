@@ -282,6 +282,62 @@
   font-variant-numeric: tabular-nums;
 }
 
+.col-batch {
+  width: 3.25rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.batch-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: 0.15em;
+}
+
+.batch-btn:hover:not(:disabled) {
+  color: #b91c1c;
+}
+
+.batch-btn:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.col-actions {
+  width: 2.25rem;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.delete-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+}
+
+.delete-btn:hover:not(:disabled) {
+  color: #b91c1c;
+  background: color-mix(in srgb, #b91c1c 10%, transparent);
+}
+
+.delete-btn:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .btn--muted {
   background: #e5e7eb;
   color: #374151;

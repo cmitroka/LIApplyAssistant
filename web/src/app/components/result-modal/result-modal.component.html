@@ -8,7 +8,9 @@
   <div class="modal__body">
     <p class="summary">
       <strong>{{ result.added }}</strong> job{{ result.added === 1 ? '' : 's' }} added,
-      <strong>{{ result.skipped }}</strong> skipped because they already exist
+      <strong>{{ result.updated }}</strong> updated, <strong>{{ result.skipped }}</strong> skipped ·
+      batch
+      <strong>{{ result.importBatchId }}</strong>
     </p>
 
     @if (result.errors.length) {

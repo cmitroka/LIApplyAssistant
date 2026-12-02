@@ -136,6 +136,7 @@ Write-Host "Health:   $hostBase/api/health"
 Write-Host "Parse:    POST $hostBase/api/parse"
 Write-Host "Import:   POST $hostBase/api/jobs/import"
 Write-Host "Jobs:     GET  $hostBase/api/jobs"
+Write-Host "Delete:   DELETE $hostBase/api/jobs/{id} | /api/jobs/batch/{batchId}"
 Write-Host "SQL:      POST $hostBase/api/sql"
 Write-Host "Header:   X-Api-Key: <your key>"
 if ($corsPairs.Count -gt 0) {

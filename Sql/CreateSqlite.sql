@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS Jobs (
     JobDescription             TEXT NULL,
     JobDescriptionCapturedAt   TEXT NULL,
     RawPaste                   TEXT NULL,
+    RawPasteJd                 TEXT NULL,
+    ImportBatchId              INTEGER NULL,
     CreatedAt                  TEXT NOT NULL,
     UpdatedAt                  TEXT NOT NULL
 );

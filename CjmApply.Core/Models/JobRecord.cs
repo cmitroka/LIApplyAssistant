@@ -24,6 +24,10 @@ public sealed class JobRecord
     public string? JobDescription { get; set; }
     public DateTime? JobDescriptionCapturedAt { get; set; }
     public string? RawPaste { get; set; }
+    /// <summary>Debug/source capture from Save open job description (header text used for Apps/posted/remote).</summary>
+    public string? RawPasteJd { get; set; }
+    /// <summary>Monotonic id assigned to every job touched by one Import Jobs call.</summary>
+    public int? ImportBatchId { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 

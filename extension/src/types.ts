@@ -18,6 +18,8 @@ export interface JobDto {
   applyCount: number;
   jobDescription?: string | null;
   rawPaste?: string | null;
+  rawPasteJd?: string | null;
+  importBatchId?: number | null;
 }
 
 export interface ParseResponse {
@@ -31,6 +33,7 @@ export interface ImportResponse {
   updated: number;
   skipped: number;
   total: number;
+  importBatchId: number;
   errors: { linkedInJobId?: string; jobTitle?: string; error: string }[];
 }
 
@@ -45,6 +48,8 @@ export interface JobUpdateRequest {
   resumeUsed?: string | null;
   jobTitle?: string | null;
   location?: string | null;
+  rawPaste?: string | null;
+  rawPasteJd?: string | null;
 }
 
 export type EnvironmentMode = 'dev' | 'prod';

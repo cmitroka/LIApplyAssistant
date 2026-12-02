@@ -12,6 +12,7 @@ describe('ResultModalComponent', () => {
     updated: 0,
     skipped: 1,
     total: 3,
+    importBatchId: 4,
     errors: [{ jobTitle: 'Designer', error: 'database locked' }],
   };
 
@@ -34,6 +35,8 @@ describe('ResultModalComponent', () => {
     expect(text).toContain('jobs added');
     expect(text).toContain('1');
     expect(text).toContain('skipped');
+    expect(text).toContain('batch');
+    expect(text).toContain('4');
     expect(text).toContain('Designer — database locked');
   });
 

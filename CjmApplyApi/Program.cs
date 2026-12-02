@@ -103,6 +103,32 @@ api.MapGet("/jobs/{linkedInJobId}", async (string linkedInJobId, SqliteOptions o
         : Results.Ok(job);
 });
 
+api.MapDelete("/jobs/batch/{importBatchId:int}", async (int importBatchId, SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    if (importBatchId < 1)
+        return Results.BadRequest(new { error = "importBatchId must be >= 1" });
+
+    var deleted = await JobStore.DeleteByImportBatchAsync(options.DbPath, importBatchId);
+    return Results.Ok(new { deleted, importBatchId });
+});
+
+api.MapDelete("/jobs/{linkedInJobId}", async (string linkedInJobId, SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    if (string.IsNullOrWhiteSpace(linkedInJobId))
+        return Results.BadRequest(new { error = "linkedInJobId is required" });
+
+    var deleted = await JobStore.DeleteAsync(options.DbPath, linkedInJobId);
+    return deleted
+        ? Results.Ok(new { deleted = true, linkedInJobId })
+        : Results.NotFound(new { error = "job not found" });
+});
+
 api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateRequest request, SqliteOptions options, HttpRequest http) =>
 {
     if (!IsAuthorized(http, options.ApiKey))
@@ -189,6 +215,30 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             return Results.BadRequest(new { error = "location must be a string or null" });
     }
 
+    var hasRawPaste = request.RawPaste.ValueKind is not JsonValueKind.Undefined;
+    string? rawPaste = null;
+    if (hasRawPaste)
+    {
+        if (request.RawPaste.ValueKind == JsonValueKind.Null)
+            rawPaste = null;
+        else if (request.RawPaste.ValueKind == JsonValueKind.String)
+            rawPaste = request.RawPaste.GetString();
+        else
+            return Results.BadRequest(new { error = "rawPaste must be a string or null" });
+    }
+
+    var hasRawPasteJd = request.RawPasteJd.ValueKind is not JsonValueKind.Undefined;
+    string? rawPasteJd = null;
+    if (hasRawPasteJd)
+    {
+        if (request.RawPasteJd.ValueKind == JsonValueKind.Null)
+            rawPasteJd = null;
+        else if (request.RawPasteJd.ValueKind == JsonValueKind.String)
+            rawPasteJd = request.RawPasteJd.GetString();
+        else
+            return Results.BadRequest(new { error = "rawPasteJd must be a string or null" });
+    }
+
     if (request.Applied is null &&
         request.Ignored is null &&
         request.Remote is null &&
@@ -198,11 +248,13 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
         !hasPostedDateText &&
         !hasResumeUsed &&
         !hasJobTitle &&
-        !hasLocation)
+        !hasLocation &&
+        !hasRawPaste &&
+        !hasRawPasteJd)
     {
         return Results.BadRequest(new
         {
-            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription, postedDateText, resumeUsed, jobTitle, location is required"
+            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription, postedDateText, resumeUsed, jobTitle, location, rawPaste, rawPasteJd is required"
         });
     }
 
@@ -224,7 +276,11 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
         hasJobTitle,
         jobTitle,
         hasLocation,
-        location);
+        location,
+        hasRawPaste,
+        rawPaste,
+        hasRawPasteJd,
+        rawPasteJd);
 
     return updated is null
         ? Results.NotFound(new { error = "job not found" })
