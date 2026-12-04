@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS Jobs (
     ApplyUrl                   TEXT NULL,
     CompensationText           TEXT NULL,
     CompSpecified              TEXT NULL,
+    CompMin                    INTEGER NULL,
+    CompMax                    INTEGER NULL,
     ResumeUsed                 TEXT NULL,
     Applied                    INTEGER NOT NULL DEFAULT 0,
     AppliedAt                  TEXT NULL,

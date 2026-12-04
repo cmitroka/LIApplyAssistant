@@ -79,14 +79,182 @@ api.MapPost("/jobs/import", async (ImportRequest request, SqliteOptions options,
     return Results.Ok(result);
 });
 
-api.MapGet("/jobs", async (SqliteOptions options, HttpRequest http, int? take) =>
+api.MapGet("/jobs", async (
+    SqliteOptions options,
+    HttpRequest http,
+    int? take,
+    bool? unrated,
+    bool? hasDescription,
+    string? fields,
+    string? view,
+    string? ids,
+    bool? includeJd) =>
 {
     if (!IsAuthorized(http, options.ApiKey))
         return Results.Unauthorized();
 
-    var limit = Math.Clamp(take ?? 500, 1, 2000);
-    var jobs = await JobStore.ListAsync(options.DbPath, limit);
+    var slimRating = string.Equals(fields, "rating", StringComparison.OrdinalIgnoreCase);
+    var triage = string.Equals(view, "triage", StringComparison.OrdinalIgnoreCase);
+
+    if (!string.IsNullOrWhiteSpace(view) && !triage)
+        return Results.BadRequest(new { error = "view must be triage or omitted" });
+    if (triage && slimRating)
+        return Results.BadRequest(new { error = "view=triage cannot be combined with fields=rating" });
+
+    var idsSpecified = ids is not null;
+    List<string>? idList = null;
+    if (idsSpecified)
+    {
+        idList = ids!
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    var includeJdValue = includeJd != false;
+    var query = new JobListQuery
+    {
+        Take = Math.Clamp(take ?? (triage ? 2000 : 500), 1, 2000),
+        // Triage is empty-JD + non-ignored (not an unrated queue).
+        UnratedOnly = !triage && unrated == true,
+        HasDescriptionOnly = hasDescription == true,
+        MissingDescriptionOnly = triage,
+        // Rating queue and triage never include ignored jobs.
+        ExcludeIgnored = triage || slimRating || unrated == true,
+        SlimRatingFields = slimRating,
+        TriageFields = triage,
+        IdsSpecified = idsSpecified,
+        Ids = idList,
+    };
+    var jobs = await JobStore.ListAsync(options.DbPath, query);
+
+    if (triage)
+    {
+        var triageJobs = jobs.Select(j => new
+        {
+            linkedInJobId = j.LinkedInJobId,
+            jobTitle = j.JobTitle,
+            applyCount = j.ApplyCount,
+        });
+        return Results.Ok(new { jobs = triageJobs, count = jobs.Count });
+    }
+
+    if (slimRating)
+    {
+        if (includeJdValue)
+        {
+            var slim = jobs.Select(j => new
+            {
+                linkedInJobId = j.LinkedInJobId,
+                jobTitle = j.JobTitle,
+                company = j.Company,
+                location = j.Location,
+                jobDescription = j.JobDescription,
+                jobDescriptionCapturedAt = j.JobDescriptionCapturedAt,
+                postedDate = j.PostedDate,
+                isTopApplicant = j.IsTopApplicant,
+                applyCount = j.ApplyCount,
+                compMin = j.CompMin,
+                compMax = j.CompMax,
+                remote = j.Remote,
+                resumeUsed = j.ResumeUsed,
+                rating = j.Rating,
+            });
+            return Results.Ok(new { jobs = slim, count = jobs.Count });
+        }
+
+        var slimNoJd = jobs.Select(j => new
+        {
+            linkedInJobId = j.LinkedInJobId,
+            jobTitle = j.JobTitle,
+            company = j.Company,
+            location = j.Location,
+            jobDescriptionCapturedAt = j.JobDescriptionCapturedAt,
+            postedDate = j.PostedDate,
+            isTopApplicant = j.IsTopApplicant,
+            applyCount = j.ApplyCount,
+            compMin = j.CompMin,
+            compMax = j.CompMax,
+            remote = j.Remote,
+            resumeUsed = j.ResumeUsed,
+            rating = j.Rating,
+        });
+        return Results.Ok(new { jobs = slimNoJd, count = jobs.Count });
+    }
+
+    if (!includeJdValue)
+    {
+        foreach (var j in jobs)
+        {
+            j.JobDescription = null;
+            j.JobDescriptionRaw = null;
+        }
+
+        return Results.Json(
+            new { jobs, count = jobs.Count },
+            new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            });
+    }
+
     return Results.Ok(new { jobs, count = jobs.Count });
+});
+
+api.MapPost("/jobs/ignore-without-description", async (SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    var ignored = await JobStore.IgnoreWithoutDescriptionAsync(options.DbPath);
+    return Results.Ok(new { ignored });
+});
+
+api.MapPost("/jobs/ignore", async (BulkIgnoreRequest? request, SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    if (request?.Ids is null)
+        return Results.BadRequest(new { error = "ids array is required" });
+
+    string? ignoredBy = null;
+    if (!string.IsNullOrWhiteSpace(request.IgnoredBy))
+    {
+        var by = request.IgnoredBy.Trim();
+        if (!by.Equals("agent", StringComparison.OrdinalIgnoreCase)
+            && !by.Equals("user", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.BadRequest(new { error = "ignoredBy must be 'agent' or 'user'" });
+        }
+        ignoredBy = by.ToLowerInvariant();
+    }
+
+    var result = await JobStore.IgnoreManyAsync(
+        options.DbPath,
+        request.Ids,
+        request.Reason,
+        ignoredBy);
+    return Results.Ok(result);
+});
+
+api.MapPost("/jobs/backfill-descriptions", async (SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    var result = await JobStore.BackfillDescriptionsAsync(options.DbPath);
+    return Results.Ok(result);
+});
+
+api.MapPost("/jobs/retrim", async (SqliteOptions options, HttpRequest http) =>
+{
+    if (!IsAuthorized(http, options.ApiKey))
+        return Results.Unauthorized();
+
+    var result = await JobStore.RetrimDescriptionsAsync(options.DbPath);
+    return Results.Ok(result);
 });
 
 api.MapGet("/jobs/{linkedInJobId}", async (string linkedInJobId, SqliteOptions options, HttpRequest http) =>
@@ -152,6 +320,21 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             return Results.BadRequest(new { error = "rating must be 1-10 or null" });
     }
 
+    int? cmScore = null;
+    var hasCmScore = request.CmScore.ValueKind is not JsonValueKind.Undefined;
+    if (hasCmScore)
+    {
+        if (request.CmScore.ValueKind == JsonValueKind.Null)
+            cmScore = null;
+        else if (request.CmScore.ValueKind == JsonValueKind.Number && request.CmScore.TryGetInt32(out var cmScoreValue))
+            cmScore = cmScoreValue;
+        else
+            return Results.BadRequest(new { error = "cmScore must be 1-100 or null" });
+
+        if (cmScore is not null && (cmScore < 1 || cmScore > 100))
+            return Results.BadRequest(new { error = "cmScore must be 1-100 or null" });
+    }
+
     if (request.ApplyCount is < 0)
         return Results.BadRequest(new { error = "applyCount must be >= 0" });
 
@@ -203,6 +386,18 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             return Results.BadRequest(new { error = "jobTitle must be a string or null" });
     }
 
+    var hasCompany = request.Company.ValueKind is not JsonValueKind.Undefined;
+    string? company = null;
+    if (hasCompany)
+    {
+        if (request.Company.ValueKind == JsonValueKind.Null)
+            company = null;
+        else if (request.Company.ValueKind == JsonValueKind.String)
+            company = request.Company.GetString();
+        else
+            return Results.BadRequest(new { error = "company must be a string or null" });
+    }
+
     var hasLocation = request.Location.ValueKind is not JsonValueKind.Undefined;
     string? location = null;
     if (hasLocation)
@@ -213,6 +408,18 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             location = request.Location.GetString();
         else
             return Results.BadRequest(new { error = "location must be a string or null" });
+    }
+
+    var hasCompensationText = request.CompensationText.ValueKind is not JsonValueKind.Undefined;
+    string? compensationText = null;
+    if (hasCompensationText)
+    {
+        if (request.CompensationText.ValueKind == JsonValueKind.Null)
+            compensationText = null;
+        else if (request.CompensationText.ValueKind == JsonValueKind.String)
+            compensationText = request.CompensationText.GetString();
+        else
+            return Results.BadRequest(new { error = "compensationText must be a string or null" });
     }
 
     var hasRawPaste = request.RawPaste.ValueKind is not JsonValueKind.Undefined;
@@ -239,22 +446,58 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
             return Results.BadRequest(new { error = "rawPasteJd must be a string or null" });
     }
 
+    string? ignoredReason = null;
+    if (request.IgnoredReason.ValueKind is not JsonValueKind.Undefined)
+    {
+        if (request.IgnoredReason.ValueKind == JsonValueKind.Null)
+            ignoredReason = null;
+        else if (request.IgnoredReason.ValueKind == JsonValueKind.String)
+            ignoredReason = string.IsNullOrWhiteSpace(request.IgnoredReason.GetString())
+                ? null
+                : request.IgnoredReason.GetString()!.Trim();
+        else
+            return Results.BadRequest(new { error = "ignoredReason must be a string or null" });
+    }
+
+    string? ignoredBy = null;
+    if (request.IgnoredBy.ValueKind is not JsonValueKind.Undefined)
+    {
+        if (request.IgnoredBy.ValueKind == JsonValueKind.Null)
+            ignoredBy = null;
+        else if (request.IgnoredBy.ValueKind == JsonValueKind.String)
+        {
+            var by = request.IgnoredBy.GetString()?.Trim();
+            if (!string.IsNullOrWhiteSpace(by)
+                && !by.Equals("agent", StringComparison.OrdinalIgnoreCase)
+                && !by.Equals("user", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new { error = "ignoredBy must be 'agent' or 'user'" });
+            }
+            ignoredBy = string.IsNullOrWhiteSpace(by) ? null : by.ToLowerInvariant();
+        }
+        else
+            return Results.BadRequest(new { error = "ignoredBy must be a string or null" });
+    }
+
     if (request.Applied is null &&
         request.Ignored is null &&
         request.Remote is null &&
         request.ApplyCount is null &&
         !hasRating &&
+        !hasCmScore &&
         !hasJobDescription &&
         !hasPostedDateText &&
         !hasResumeUsed &&
         !hasJobTitle &&
+        !hasCompany &&
         !hasLocation &&
+        !hasCompensationText &&
         !hasRawPaste &&
         !hasRawPasteJd)
     {
         return Results.BadRequest(new
         {
-            error = "at least one of applied, ignored, remote, rating, applyCount, jobDescription, postedDateText, resumeUsed, jobTitle, location, rawPaste, rawPasteJd is required"
+            error = "at least one of applied, ignored, remote, rating, cmScore, applyCount, jobDescription, postedDateText, resumeUsed, jobTitle, company, location, compensationText, rawPaste, rawPasteJd is required"
         });
     }
 
@@ -267,6 +510,8 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
         request.ApplyCount,
         hasRating,
         rating,
+        hasCmScore,
+        cmScore,
         hasJobDescription,
         jobDescription,
         hasPostedDateText,
@@ -275,12 +520,18 @@ api.MapPost("/jobs/{linkedInJobId}", async (string linkedInJobId, JobUpdateReque
         resumeUsed,
         hasJobTitle,
         jobTitle,
+        hasCompany,
+        company,
         hasLocation,
         location,
+        hasCompensationText,
+        compensationText,
         hasRawPaste,
         rawPaste,
         hasRawPasteJd,
-        rawPasteJd);
+        rawPasteJd,
+        ignoredReason,
+        ignoredBy);
 
     return updated is null
         ? Results.NotFound(new { error = "job not found" })

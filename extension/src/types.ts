@@ -14,12 +14,15 @@ export interface JobDto {
   applied: boolean;
   ignored: boolean;
   rating?: number | null;
+  cmScore?: number | null;
   remote: boolean;
   applyCount: number;
   jobDescription?: string | null;
   rawPaste?: string | null;
   rawPasteJd?: string | null;
   importBatchId?: number | null;
+  compMin?: number | null;
+  compMax?: number | null;
 }
 
 export interface ParseResponse {
@@ -43,11 +46,14 @@ export interface JobUpdateRequest {
   remote?: boolean;
   applyCount?: number;
   rating?: number | null;
+  cmScore?: number | null;
   jobDescription?: string | null;
   postedDateText?: string | null;
   resumeUsed?: string | null;
   jobTitle?: string | null;
+  company?: string | null;
   location?: string | null;
+  compensationText?: string | null;
   rawPaste?: string | null;
   rawPasteJd?: string | null;
 }

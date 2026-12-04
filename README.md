@@ -34,9 +34,12 @@ Provision: `infra/provision.ps1`. Schema: `Sql/CreateSqlite.sql`. Local copy: `D
 | `GET /api/health`                        | Liveness + DB path                                                                                                        |
 | `POST /api/parse`                        | Body `{ "text": "..." }` → `{ jobs, count, source }` (`html` or `text`)                                                   |
 | `POST /api/jobs/import`                  | Body `{ "jobs": [ ... ] }` → `{ added, updated, skipped, errors, total, importBatchId }` (upsert by `linkedInJobId`)      |
-| `GET /api/jobs`                          | List saved jobs (`?take=500`), includes `jobDescription`                                                                  |
+| `GET /api/jobs`                          | List jobs (`?take=500`). Filters: `unrated`, `hasDescription`, `ids=id1,id2`, `includeJd=false` (omit JD fields). Slim: `fields=rating` (includes `rating`/`resumeUsed`; excludes ignored). Triage: `view=triage` (default take 2000; non-ignored + empty JD; only `linkedInJobId`/`jobTitle`/`applyCount`; does not filter on rating). `view` + `fields=rating` → 400. Empty `ids=` → empty list. |
+| `POST /api/jobs/ignore`                  | Body `{ "ids": [...], "reason?", "ignoredBy?": "agent"\|"user" }` → `{ ignored, skipped, notFound }`. Skips applied/already-ignored; sets `ignoredReason`/`ignoredBy` on newly ignored rows. |
+| `POST /api/jobs/ignore-without-description` | Mark non-ignored jobs with empty `jobDescription` as ignored. **Do not use for title triage** — use `view=triage` + `POST /api/jobs/ignore` instead. |
+| `POST /api/jobs/backfill-descriptions`   | Re-trim stored JDs and parse `compMin`/`compMax`                                                                          |
 | `GET /api/jobs/{linkedInJobId}`          | Single job (404 if missing)                                                                                               |
-| `POST /api/jobs/{linkedInJobId}`         | Partial update (`applied`, `ignored`, `remote`, `rating`, `applyCount`, `jobDescription`)                                 |
+| `POST /api/jobs/{linkedInJobId}`         | Partial update (`applied`, `ignored`, `ignoredReason`, `ignoredBy`, `remote`, `rating`, `cmScore`, `applyCount`, `jobDescription`, …) |
 | `DELETE /api/jobs/{linkedInJobId}`       | Delete one job                                                                                                            |
 | `DELETE /api/jobs/batch/{importBatchId}` | Delete every job from that import batch                                                                                   |
 | `POST /api/sql`                          | Universal SQL relay `{ "sql", "parameters" }`                                                                             |

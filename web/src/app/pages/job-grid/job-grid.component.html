@@ -9,9 +9,20 @@
       <h1>Job Grid</h1>
       <p class="lede">Review saved jobs. Use Remote, Applied, and Ignore checkboxes as you work.</p>
     </div>
-    <button type="button" class="btn btn--ghost" (click)="reload()" [disabled]="loading()">
-      {{ loading() ? 'Refreshing…' : 'Refresh' }}
-    </button>
+    <div class="page-header__actions">
+      <button
+        type="button"
+        class="btn btn--ghost"
+        (click)="ignoreJobsWithoutDescription()"
+        [disabled]="loading() || togglingKey() !== null || missingDescriptionCount() === 0"
+        title="Mark every non-ignored job that has no description as Ignored"
+      >
+        Ignore Jobs without Description
+      </button>
+      <button type="button" class="btn btn--ghost" (click)="reload()" [disabled]="loading()">
+        {{ loading() ? 'Refreshing…' : 'Refresh' }}
+      </button>
+    </div>
   </header>
 
   @if (error()) {
@@ -56,8 +67,54 @@
         >
           All
         </button>
+        <button
+          type="button"
+          class="btn btn--compact btn--ghost"
+          (click)="toggleColumnsPanel()"
+          [attr.aria-expanded]="columnsOpen()"
+        >
+          Columns
+        </button>
       </div>
     </div>
+
+    @if (columnsOpen()) {
+      <div class="columns-panel" role="region" aria-label="Column visibility and order">
+        <p class="columns-panel__hint">
+          Toggle visibility and drag rows to reorder. Layout is saved in this browser.
+        </p>
+        <ul class="columns-list" role="list">
+          @for (id of columnOrder(); track id) {
+            @for (col of columnCatalog; track col.id) {
+              @if (col.id === id) {
+                <li
+                  class="columns-list__item"
+                  [class.is-drag-over]="isColumnDragOver(col.id)"
+                  draggable="true"
+                  (dragstart)="onColumnDragStart($event, col.id)"
+                  (dragend)="onColumnDragEnd($event)"
+                  (dragover)="onColumnDragOver($event, col.id)"
+                  (dragleave)="onColumnDragLeave(col.id)"
+                  (drop)="onColumnDrop($event, col.id)"
+                >
+                  <span class="drag-handle" aria-hidden="true" title="Drag to reorder">⋮⋮</span>
+                  <label class="columns-list__label">
+                    <input
+                      type="checkbox"
+                      [checked]="isColumnVisible(col.id)"
+                      (change)="setColumnVisible(col.id, $any($event.target).checked)"
+                      (click)="$event.stopPropagation()"
+                      (mousedown)="$event.stopPropagation()"
+                    />
+                    <span>{{ col.label }}</span>
+                  </label>
+                </li>
+              }
+            }
+          }
+        </ul>
+      </div>
+    }
 
     @if (!loading() && jobs().length === 0) {
       <div class="empty">
@@ -72,217 +129,217 @@
         <table class="grid">
           <thead>
             <tr>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('jobTitle')">
-                  Job title{{ sortIndicator('jobTitle') }}
-                </button>
-              </th>
-              <th>Link</th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('applyCount')">
-                  Apps{{ sortIndicator('applyCount') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('company')">
-                  Company{{ sortIndicator('company') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('location')">
-                  Location{{ sortIndicator('location') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('age')">
-                  Age{{ sortIndicator('age') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('importBatchId')">
-                  Batch{{ sortIndicator('importBatchId') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('postedDateText')">
-                  Posted{{ sortIndicator('postedDateText') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('isTopApplicant')">
-                  Top{{ sortIndicator('isTopApplicant') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('remote')">
-                  Remote{{ sortIndicator('remote') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('rating')">
-                  Rating{{ sortIndicator('rating') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('resumeUsed')">
-                  Resume{{ sortIndicator('resumeUsed') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('applied')">
-                  Applied{{ sortIndicator('applied') }}
-                </button>
-              </th>
-              <th>
-                <button type="button" class="sort-btn" (click)="sortBy('ignored')">
-                  Ignore{{ sortIndicator('ignored') }}
-                </button>
-              </th>
-              <th class="col-actions">Del</th>
+              @for (col of visibleColumns(); track col.id) {
+                <th [class.col-actions]="col.id === 'actions'">
+                  @if (col.sortKey) {
+                    <button type="button" class="sort-btn" (click)="sortBy(col.sortKey)">
+                      {{ col.label }}{{ sortIndicator(col.sortKey) }}
+                    </button>
+                  } @else {
+                    {{ col.label }}
+                  }
+                </th>
+              }
             </tr>
           </thead>
           <tbody>
             @for (job of sortedJobs(); track job.linkedInJobId) {
               <tr [class.is-applied]="job.applied" [class.is-ignored]="job.ignored">
-                <td>{{ job.jobTitle || '—' }}</td>
-                <td class="col-link">
-                  <div class="link-actions">
-                    @if (job.applyUrl) {
-                      <a
-                        class="view-link"
-                        [href]="job.applyUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        [attr.aria-label]="'View ' + (job.jobTitle || 'job') + ' on LinkedIn'"
-                        >View</a
-                      >
-                    } @else {
-                      <span class="view-link view-link--missing">—</span>
+                @for (col of visibleColumns(); track col.id) {
+                  @switch (col.id) {
+                    @case ('jobTitle') {
+                      <td>{{ job.jobTitle || '—' }}</td>
                     }
-                    @if (hasDescription(job)) {
-                      <a
-                        class="desc-link"
-                        [href]="descriptionHref(job)"
-                        target="_blank"
-                        rel="noopener"
-                        title="Open job description"
-                        [attr.aria-label]="'Open description for ' + (job.jobTitle || 'job')"
-                      >
-                        <svg
-                          class="desc-icon"
-                          viewBox="0 0 16 16"
-                          width="28"
-                          height="14"
-                          preserveAspectRatio="none"
-                          aria-hidden="true"
-                          focusable="false"
+                    @case ('link') {
+                      <td class="col-link">
+                        <div class="link-actions">
+                          @if (job.applyUrl) {
+                            <a
+                              class="view-link"
+                              [href]="job.applyUrl"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              [attr.aria-label]="'View ' + (job.jobTitle || 'job') + ' on LinkedIn'"
+                              >View</a
+                            >
+                          } @else {
+                            <span class="view-link view-link--missing">—</span>
+                          }
+                          @if (hasDescription(job)) {
+                            <a
+                              class="desc-link"
+                              [href]="descriptionHref(job)"
+                              target="_blank"
+                              rel="noopener"
+                              title="Open job description"
+                              [attr.aria-label]="'Open description for ' + (job.jobTitle || 'job')"
+                            >
+                              <svg
+                                class="desc-icon"
+                                viewBox="0 0 16 16"
+                                width="28"
+                                height="14"
+                                preserveAspectRatio="none"
+                                aria-hidden="true"
+                                focusable="false"
+                              >
+                                <path
+                                  fill="currentColor"
+                                  d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.586a1.5 1.5 0 0 1 1.06.44l1.414 1.414A1.5 1.5 0 0 1 13 2.914V14.5A1.5 1.5 0 0 1 11.5 16h-7A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h7a.5.5 0 0 0 .5-.5V4H9.5A1.5 1.5 0 0 1 8 2.5V1H4.5zm5 0v1.5a.5.5 0 0 0 .5.5H11.5L9.5 1zM5 7.25h6v1H5v-1zm0 2.5h6v1H5v-1zm0 2.5h4v1H5v-1z"
+                                />
+                              </svg>
+                            </a>
+                          }
+                        </div>
+                      </td>
+                    }
+                    @case ('applyCount') {
+                      <td class="col-apply-count" [attr.title]="'Apply clicks: ' + job.applyCount">
+                        {{ job.applyCount }}
+                      </td>
+                    }
+                    @case ('company') {
+                      <td>{{ job.company || '—' }}</td>
+                    }
+                    @case ('location') {
+                      <td>{{ job.location || '—' }}</td>
+                    }
+                    @case ('age') {
+                      <td class="col-age" [attr.title]="job.createdAt || ''">
+                        {{ ageLabel(job) }}
+                      </td>
+                    }
+                    @case ('importBatchId') {
+                      <td class="col-batch">
+                        @if (job.importBatchId) {
+                          <button
+                            type="button"
+                            class="batch-btn"
+                            [disabled]="togglingKey() !== null"
+                            (click)="deleteBatch(job.importBatchId)"
+                            [attr.title]="'Delete all jobs in batch ' + job.importBatchId"
+                            [attr.aria-label]="'Delete import batch ' + job.importBatchId"
+                          >
+                            {{ job.importBatchId }}
+                          </button>
+                        } @else {
+                          —
+                        }
+                      </td>
+                    }
+                    @case ('postedDateText') {
+                      <td>{{ job.postedDateText || '—' }}</td>
+                    }
+                    @case ('isTopApplicant') {
+                      <td>{{ job.isTopApplicant ? 'Yes' : 'No' }}</td>
+                    }
+                    @case ('remote') {
+                      <td class="col-check">
+                        <input
+                          type="checkbox"
+                          class="flag-check"
+                          [id]="'remote-' + job.linkedInJobId"
+                          [checked]="!!job.remote"
+                          [disabled]="togglingKey() === job.linkedInJobId"
+                          (change)="setRemote(job, $any($event.target).checked)"
+                          [attr.aria-label]="'Remote for ' + (job.jobTitle || 'job')"
+                        />
+                      </td>
+                    }
+                    @case ('rating') {
+                      <td class="col-rating">
+                        <label class="sr-only" [attr.for]="'rating-' + job.linkedInJobId"
+                          >Rating</label
                         >
-                          <path
-                            fill="currentColor"
-                            d="M3 1.5A1.5 1.5 0 0 1 4.5 0h5.586a1.5 1.5 0 0 1 1.06.44l1.414 1.414A1.5 1.5 0 0 1 13 2.914V14.5A1.5 1.5 0 0 1 11.5 16h-7A1.5 1.5 0 0 1 3 14.5v-13zM4.5 1a.5.5 0 0 0-.5.5v13a.5.5 0 0 0 .5.5h7a.5.5 0 0 0 .5-.5V4H9.5A1.5 1.5 0 0 1 8 2.5V1H4.5zm5 0v1.5a.5.5 0 0 0 .5.5H11.5L9.5 1zM5 7.25h6v1H5v-1zm0 2.5h6v1H5v-1zm0 2.5h4v1H5v-1z"
-                          />
-                        </svg>
-                      </a>
+                        <select
+                          class="rating-select"
+                          [id]="'rating-' + job.linkedInJobId"
+                          [disabled]="togglingKey() === job.linkedInJobId"
+                          (change)="setRating(job, $any($event.target).value)"
+                        >
+                          <option value="" [selected]="job.rating === null">—</option>
+                          @for (n of ratingOptions; track n) {
+                            <option [value]="n" [selected]="job.rating === n">{{ n }}</option>
+                          }
+                        </select>
+                      </td>
                     }
-                  </div>
-                </td>
-                <td class="col-apply-count" [attr.title]="'Apply clicks: ' + job.applyCount">
-                  {{ job.applyCount }}
-                </td>
-                <td>{{ job.company || '—' }}</td>
-                <td>{{ job.location || '—' }}</td>
-                <td class="col-age" [attr.title]="job.createdAt || ''">
-                  {{ ageLabel(job) }}
-                </td>
-                <td class="col-batch">
-                  @if (job.importBatchId) {
-                    <button
-                      type="button"
-                      class="batch-btn"
-                      [disabled]="togglingKey() !== null"
-                      (click)="deleteBatch(job.importBatchId)"
-                      [attr.title]="'Delete all jobs in batch ' + job.importBatchId"
-                      [attr.aria-label]="'Delete import batch ' + job.importBatchId"
-                    >
-                      {{ job.importBatchId }}
-                    </button>
-                  } @else {
-                    —
+                    @case ('cmScore') {
+                      <td class="col-cmscore">
+                        <label class="sr-only" [attr.for]="'cmscore-' + job.linkedInJobId"
+                          >CMScore</label
+                        >
+                        <input
+                          class="cmscore-input"
+                          type="number"
+                          min="1"
+                          max="100"
+                          step="1"
+                          inputmode="numeric"
+                          [id]="'cmscore-' + job.linkedInJobId"
+                          [value]="job.cmScore ?? ''"
+                          [disabled]="togglingKey() === job.linkedInJobId"
+                          (change)="setCMScore(job, $any($event.target).value)"
+                          (keydown.enter)="$any($event.target).blur()"
+                        />
+                      </td>
+                    }
+                    @case ('resumeUsed') {
+                      <td class="col-resume">
+                        <span
+                          class="resume-label"
+                          [attr.title]="job.resumeUsed || ''"
+                          [attr.aria-label]="
+                            job.resumeUsed ? 'Resume ' + job.resumeUsed : 'No resume recorded'
+                          "
+                          >{{ resumeLabel(job) }}</span
+                        >
+                      </td>
+                    }
+                    @case ('applied') {
+                      <td class="col-check">
+                        <input
+                          type="checkbox"
+                          class="flag-check"
+                          [id]="'applied-' + job.linkedInJobId"
+                          [checked]="!!job.applied"
+                          [disabled]="togglingKey() === job.linkedInJobId"
+                          (change)="onAppliedChange(job, $any($event.target).checked)"
+                          [attr.aria-label]="'Applied for ' + (job.jobTitle || 'job')"
+                          [title]="job.appliedAt ? 'Applied at ' + job.appliedAt : 'Not applied'"
+                        />
+                      </td>
+                    }
+                    @case ('ignored') {
+                      <td class="col-check">
+                        <input
+                          type="checkbox"
+                          class="flag-check"
+                          [id]="'ignore-' + job.linkedInJobId"
+                          [checked]="!!job.ignored"
+                          [disabled]="togglingKey() === job.linkedInJobId"
+                          (change)="onIgnoredChange(job, $any($event.target).checked)"
+                          [attr.aria-label]="'Ignore ' + (job.jobTitle || 'job')"
+                          [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"
+                        />
+                      </td>
+                    }
+                    @case ('actions') {
+                      <td class="col-actions">
+                        <button
+                          type="button"
+                          class="delete-btn"
+                          [disabled]="togglingKey() !== null"
+                          (click)="deleteJob(job)"
+                          [attr.aria-label]="'Delete ' + (job.jobTitle || 'job')"
+                          title="Delete this job"
+                        >
+                          ×
+                        </button>
+                      </td>
+                    }
                   }
-                </td>
-                <td>{{ job.postedDateText || '—' }}</td>
-                <td>{{ job.isTopApplicant ? 'Yes' : 'No' }}</td>
-                <td class="col-check">
-                  <input
-                    type="checkbox"
-                    class="flag-check"
-                    [id]="'remote-' + job.linkedInJobId"
-                    [checked]="!!job.remote"
-                    [disabled]="togglingKey() === job.linkedInJobId"
-                    (change)="setRemote(job, $any($event.target).checked)"
-                    [attr.aria-label]="'Remote for ' + (job.jobTitle || 'job')"
-                  />
-                </td>
-                <td class="col-rating">
-                  <label class="sr-only" [attr.for]="'rating-' + job.linkedInJobId">Rating</label>
-                  <select
-                    class="rating-select"
-                    [id]="'rating-' + job.linkedInJobId"
-                    [disabled]="togglingKey() === job.linkedInJobId"
-                    (change)="setRating(job, $any($event.target).value)"
-                  >
-                    <option value="" [selected]="job.rating === null">—</option>
-                    @for (n of ratingOptions; track n) {
-                      <option [value]="n" [selected]="job.rating === n">{{ n }}</option>
-                    }
-                  </select>
-                </td>
-                <td class="col-resume">
-                  <span
-                    class="resume-label"
-                    [attr.title]="job.resumeUsed || ''"
-                    [attr.aria-label]="
-                      job.resumeUsed ? 'Resume ' + job.resumeUsed : 'No resume recorded'
-                    "
-                    >{{ resumeLabel(job) }}</span
-                  >
-                </td>
-                <td class="col-check">
-                  <input
-                    type="checkbox"
-                    class="flag-check"
-                    [id]="'applied-' + job.linkedInJobId"
-                    [checked]="!!job.applied"
-                    [disabled]="togglingKey() === job.linkedInJobId"
-                    (change)="onAppliedChange(job, $any($event.target).checked)"
-                    [attr.aria-label]="'Applied for ' + (job.jobTitle || 'job')"
-                    [title]="job.appliedAt ? 'Applied at ' + job.appliedAt : 'Not applied'"
-                  />
-                </td>
-                <td class="col-check">
-                  <input
-                    type="checkbox"
-                    class="flag-check"
-                    [id]="'ignore-' + job.linkedInJobId"
-                    [checked]="!!job.ignored"
-                    [disabled]="togglingKey() === job.linkedInJobId"
-                    (change)="onIgnoredChange(job, $any($event.target).checked)"
-                    [attr.aria-label]="'Ignore ' + (job.jobTitle || 'job')"
-                    [title]="job.ignoredAt ? 'Ignored at ' + job.ignoredAt : 'Not ignored'"
-                  />
-                </td>
-                <td class="col-actions">
-                  <button
-                    type="button"
-                    class="delete-btn"
-                    [disabled]="togglingKey() !== null"
-                    (click)="deleteJob(job)"
-                    [attr.aria-label]="'Delete ' + (job.jobTitle || 'job')"
-                    title="Delete this job"
-                  >
-                    ×
-                  </button>
-                </td>
+                }
               </tr>
             }
           </tbody>

@@ -1,6 +1,12 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import {
+  ComponentFixture,
+  discardPeriodicTasks,
+  fakeAsync,
+  TestBed,
+  tick,
+} from '@angular/core/testing';
 
 import { JobDto } from '../../models/job';
 import { JobGridComponent } from './job-grid.component';
@@ -25,6 +31,7 @@ describe('JobGridComponent', () => {
       ignored: false,
       remote: true,
       rating: null,
+      cmScore: null,
       applyCount: 2,
       importBatchId: 1,
       createdAt: new Date(Date.now() - 90 * 60_000).toISOString(),
@@ -44,6 +51,7 @@ describe('JobGridComponent', () => {
       ignored: false,
       remote: false,
       rating: 9,
+      cmScore: 72,
       applyCount: 0,
       importBatchId: 2,
       createdAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString(),
@@ -63,6 +71,7 @@ describe('JobGridComponent', () => {
       ignoredAt: '2026-11-21T12:00:00.000Z',
       remote: false,
       rating: 3,
+      cmScore: null,
       applyCount: 1,
       importBatchId: 1,
       createdAt: new Date(Date.now() - 30_000).toISOString(),
@@ -70,6 +79,7 @@ describe('JobGridComponent', () => {
   ];
 
   beforeEach(async () => {
+    globalThis.localStorage?.removeItem('jobgrid.layout.v1');
     await TestBed.configureTestingModule({
       imports: [JobGridComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -80,7 +90,10 @@ describe('JobGridComponent', () => {
     http = TestBed.inject(HttpTestingController);
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    fixture.destroy();
+    http.verify();
+  });
 
   function flushJobs(jobs: JobDto[] = sampleJobs): void {
     fixture.detectChanges();
@@ -340,7 +353,7 @@ describe('JobGridComponent', () => {
     expect(component.exploreCount()).toBe(0);
   });
 
-  it('shows Rating, Apps, Batch, and checkbox columns and hides Compensation', () => {
+  it('shows Rating, CMScore, Apps, Batch, and checkbox columns and hides Compensation', () => {
     flushJobs();
     const element: HTMLElement = fixture.nativeElement;
     const headers = Array.from(element.querySelectorAll('th')).map((th) =>
@@ -351,12 +364,15 @@ describe('JobGridComponent', () => {
     expect(headers.some((h) => h?.includes('Apps'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Batch'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Rating'))).toBeTrue();
+    expect(headers.some((h) => h?.includes('CMScore'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Resume'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Applied'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Ignore'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Del'))).toBeTrue();
     expect(headers.some((h) => h?.includes('Compensation'))).toBeFalse();
     expect(element.querySelector('.rating-select')).not.toBeNull();
+    expect(element.querySelector('.cmscore-input')).not.toBeNull();
+    expect((element.querySelector('#cmscore-JOB2') as HTMLInputElement | null)?.value).toBe('72');
     const appsValues = Array.from(element.querySelectorAll('.col-apply-count')).map((td) =>
       td.textContent?.trim(),
     );
@@ -434,6 +450,29 @@ describe('JobGridComponent', () => {
     fixture.detectChanges();
 
     expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.rating).toBe(7);
+  });
+
+  it('updates CMScore for a row', () => {
+    flushJobs();
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
+    component.setCMScore(exploreJob, '88');
+
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs/JOB1');
+    expect(req.request.body).toEqual({ cmScore: 88 });
+    req.flush({ ...exploreJob, cmScore: 88 });
+    fixture.detectChanges();
+
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.cmScore).toBe(88);
+  });
+
+  it('ignores out-of-range CMScore values', () => {
+    flushJobs();
+    const exploreJob = component.jobs().find((j) => j.linkedInJobId === 'JOB1')!;
+    component.setCMScore(exploreJob, '0');
+    component.setCMScore(exploreJob, '101');
+    component.setCMScore(exploreJob, '12.5');
+    http.expectNone(() => true);
+    expect(component.jobs().find((j) => j.linkedInJobId === 'JOB1')?.cmScore ?? null).toBeNull();
   });
 
   it('deletes a single job after confirm', () => {
@@ -566,4 +605,26 @@ describe('JobGridComponent', () => {
     fixture.detectChanges();
     expect(component.jobs().length).toBe(1);
   });
+
+  it('shows the description icon after sync finds a newly saved JD', fakeAsync(() => {
+    flushJobs();
+    expect(fixture.nativeElement.querySelector('.desc-link')).toBeNull();
+    expect(component.loading()).toBeFalse();
+
+    tick(2000);
+    const req = http.expectOne('http://127.0.0.1:5088/api/jobs?take=500');
+    expect(component.loading()).toBeFalse();
+    // Fill every non-ignored row so the poll stops (no follow-up sync request).
+    const withDescriptions = sampleJobs.map((j) =>
+      j.ignored ? j : { ...j, jobDescription: 'Build things.\nShip often.' },
+    );
+    req.flush({ jobs: withDescriptions, count: withDescriptions.length });
+    fixture.detectChanges();
+
+    expect(
+      component.hasDescription(component.jobs().find((j) => j.linkedInJobId === 'JOB1')!),
+    ).toBeTrue();
+    expect(fixture.nativeElement.querySelector('.desc-link')).toBeTruthy();
+    discardPeriodicTasks();
+  }));
 });

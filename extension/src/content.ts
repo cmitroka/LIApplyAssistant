@@ -351,11 +351,106 @@ function extractApplyCountFromHeader(
   return null;
 }
 
-/** Posted / clicks / remote from the open job details header. */
+function looksLikeCompensation(label: string): boolean {
+  return (
+    /\$\s*\d/.test(label) ||
+    /\d{2,3}\s*[kK]\s*(?:\/?\s*yr|\/?\s*year|[-–—to])/i.test(label) ||
+    /\d{2,3}\s*[kK]\b/.test(label)
+  );
+}
+
+/** When DOM title selectors miss, title is usually the line after company in the top card. */
+function extractTitleFromHeaderText(
+  headerText: string,
+  company: string | null,
+): string | null {
+  const lines = headerText
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  let start = 0;
+  if (company) {
+    const companyNorm = company.toLowerCase();
+    const idx = lines.findIndex(
+      (l) => l.toLowerCase() === companyNorm || l.toLowerCase().includes(companyNorm),
+    );
+    if (idx >= 0) start = idx + 1;
+  }
+
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.length < 3 || line.length > 140) continue;
+    if (/[·•]/.test(line) && /\b(ago|applicant|clicked apply|promoted)\b/i.test(line)) {
+      continue;
+    }
+    if (
+      /^(remote|on-?site|hybrid|full-?time|part-?time|contract|easy apply|saved|apply|promoted|actively reviewing)/i.test(
+        line,
+      )
+    ) {
+      continue;
+    }
+    if (looksLikeCompensation(line)) continue;
+    if (company && line.toLowerCase() === company.toLowerCase()) continue;
+    return line.replace(/\s+with\s+verification\b/gi, '').replace(/\s+/g, ' ').trim();
+  }
+  return null;
+}
+
+function extractLocationFromHeader(text: string, postedDateText: string | null): string | null {
+  for (const part of text.split(/[·•|\n]+/)) {
+    const label = part.trim();
+    if (!label || label.length > 80) continue;
+    if (postedDateText && label.toLowerCase().includes(postedDateText.toLowerCase())) continue;
+    if (/clicked\s+apply/i.test(label) || /\bapplicants?\b/i.test(label)) continue;
+    if (/^(promoted|actively reviewing|responses managed)/i.test(label)) continue;
+    if (looksLikeCompensation(label)) continue;
+    if (/^(remote|on-?site|hybrid)$/i.test(label)) return label;
+    // City / region lines usually have a comma or "United States" / "Area"
+    if (
+      /,/i.test(label) ||
+      /\b(united states|area|metro|county|remote)\b/i.test(label)
+    ) {
+      return label;
+    }
+  }
+  return null;
+}
+
+function extractCompensationFromHeader(topCard: Element, headerText: string): string | null {
+  const insightNodes = topCard.querySelectorAll(
+    [
+      '.job-details-jobs-unified-top-card__job-insight',
+      '.jobs-unified-top-card__job-insight',
+      '[class*="job-insight"]',
+      'li',
+      'span',
+    ].join(','),
+  );
+  for (const el of Array.from(insightNodes)) {
+    if (el.children.length > 0 && el.querySelector('span, strong')) {
+      // Prefer leaf-ish text
+    }
+    const label = normalizeText(el.textContent);
+    if (!label || label.length > 80) continue;
+    if (looksLikeCompensation(label)) return label;
+  }
+
+  for (const part of headerText.split(/[·•|\n]+/)) {
+    const label = part.trim();
+    if (label && looksLikeCompensation(label)) return label;
+  }
+  return null;
+}
+
+/** Posted / clicks / remote / location / pay from the open job details header. */
 function extractOpenJobMeta(root: Element): {
   postedDateText: string | null;
   applyCount: number | null;
   remote: boolean | null;
+  location: string | null;
+  compensationText: string | null;
+  headerText: string;
   rawPasteJd: string;
 } {
   const topCard = findTopCard(root);
@@ -385,6 +480,8 @@ function extractOpenJobMeta(root: Element): {
   const postedDateText = postedMatch?.[1]?.trim() ?? null;
 
   const applyCount = extractApplyCountFromHeader(topCard, tertiary, primary);
+  const location = extractLocationFromHeader(text, postedDateText);
+  const compensationText = extractCompensationFromHeader(topCard, text);
 
   let remote: boolean | null = null;
   const insightNodes = topCard.querySelectorAll(
@@ -412,11 +509,14 @@ function extractOpenJobMeta(root: Element): {
     const locLine = text.split('\n').find((line) => /^remote$/i.test(line.trim()));
     if (locLine) remote = true;
   }
+  if (remote === null && location && /^remote\b/i.test(location)) remote = true;
 
   const rawPasteJd = [
     `applyCount=${applyCount ?? 'null'}`,
     `postedDateText=${postedDateText ?? 'null'}`,
     `remote=${remote ?? 'null'}`,
+    `location=${location ?? 'null'}`,
+    `compensationText=${compensationText ?? 'null'}`,
     '---',
     text.slice(0, 2000),
   ].join('\n');
@@ -425,6 +525,9 @@ function extractOpenJobMeta(root: Element): {
     postedDateText,
     applyCount,
     remote,
+    location,
+    compensationText,
+    headerText: text,
     rawPasteJd,
   };
 }
@@ -434,6 +537,8 @@ function captureOpenJobDescription(): {
   jobDescription: string | null;
   jobTitle: string | null;
   company: string | null;
+  location: string | null;
+  compensationText: string | null;
   postedDateText: string | null;
   applyCount: number | null;
   remote: boolean | null;
@@ -445,6 +550,8 @@ function captureOpenJobDescription(): {
     jobDescription: null as string | null,
     jobTitle: null as string | null,
     company: null as string | null,
+    location: null as string | null,
+    compensationText: null as string | null,
     postedDateText: null as string | null,
     applyCount: null as number | null,
     remote: null as boolean | null,
@@ -474,32 +581,49 @@ function captureOpenJobDescription(): {
     };
   }
 
-  const title =
-    normalizeText(
-      queryFirst(root, [
-        '.job-details-jobs-unified-top-card__job-title',
-        '.jobs-unified-top-card__job-title',
-        'h1.t-24',
-        'h1',
-      ])?.textContent,
-    ) ?? null;
+  const titleNode = queryFirst(root, [
+    '.job-details-jobs-unified-top-card__job-title a',
+    '.job-details-jobs-unified-top-card__job-title h1',
+    '.job-details-jobs-unified-top-card__job-title',
+    '.jobs-unified-top-card__job-title a',
+    '.jobs-unified-top-card__job-title',
+    'h1.t-24 a',
+    'h1.t-24',
+    'h1 a',
+    'h1',
+  ]);
+  let title = normalizeText(titleNode?.textContent) ?? null;
+  if (title) {
+    title = title
+      .replace(/\s+with\s+verification\b/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
 
   const company =
     normalizeText(
       queryFirst(root, [
+        '.job-details-jobs-unified-top-card__company-name a',
         '.job-details-jobs-unified-top-card__company-name',
+        '.jobs-unified-top-card__company-name a',
         '.jobs-unified-top-card__company-name',
         'a[href*="/company/"]',
       ])?.textContent,
     ) ?? null;
 
   const meta = extractOpenJobMeta(root);
+  if (!title) {
+    // DOM title nodes often miss on LinkedIn variants; header is "Company\nTitle\nLocation · …"
+    title = extractTitleFromHeaderText(meta.headerText, company);
+  }
 
   return {
     linkedInJobId,
     jobDescription,
     jobTitle: title,
     company,
+    location: meta.location,
+    compensationText: meta.compensationText,
     postedDateText: meta.postedDateText,
     applyCount: meta.applyCount,
     remote: meta.remote,
