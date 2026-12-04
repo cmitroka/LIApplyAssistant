@@ -5,6 +5,7 @@ import { environment } from '../../environments/environment';
 import {
   DeleteBatchResponse,
   DeleteJobResponse,
+  IgnoreWithoutDescriptionResponse,
   ImportResponse,
   JobDto,
   JobsListResponse,
@@ -38,6 +39,26 @@ export class ApiService {
       headers: this.headers(),
       params: { take: String(take) },
     });
+  }
+
+  listJobsForRating(take = 500): Observable<JobsListResponse> {
+    return this.http.get<JobsListResponse>(`${this.baseUrl}/api/jobs`, {
+      headers: this.headers(),
+      params: {
+        take: String(take),
+        unrated: 'true',
+        hasDescription: 'true',
+        fields: 'rating',
+      },
+    });
+  }
+
+  ignoreWithoutDescription(): Observable<IgnoreWithoutDescriptionResponse> {
+    return this.http.post<IgnoreWithoutDescriptionResponse>(
+      `${this.baseUrl}/api/jobs/ignore-without-description`,
+      {},
+      { headers: this.headers() },
+    );
   }
 
   getJob(linkedInJobId: string): Observable<JobDto> {

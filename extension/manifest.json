@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JobGrid LinkedIn Capture",
-  "version": "0.2.9",
+  "version": "0.2.11",
   "description": "Send LinkedIn job cards and descriptions to your JobGrid API.",
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [

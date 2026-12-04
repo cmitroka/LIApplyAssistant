@@ -10,12 +10,15 @@ export interface JobDto {
   applyUrl?: string | null;
   compensationText?: string | null;
   compSpecified?: string | null;
+  compMin?: number | null;
+  compMax?: number | null;
   resumeUsed?: string | null;
   applied: boolean;
   appliedAt?: string | null;
   ignored: boolean;
   ignoredAt?: string | null;
   rating?: number | null;
+  cmScore?: number | null;
   remote: boolean;
   applyCount: number;
   jobDescription?: string | null;
@@ -63,6 +66,10 @@ export interface JobsListResponse {
   count: number;
 }
 
+export interface IgnoreWithoutDescriptionResponse {
+  ignored: number;
+}
+
 /** Optional fields for POST /api/jobs/{linkedInJobId}. Omitted keys are left unchanged. */
 export interface JobUpdateRequest {
   applied?: boolean;
@@ -70,11 +77,14 @@ export interface JobUpdateRequest {
   remote?: boolean;
   applyCount?: number;
   rating?: number | null;
+  cmScore?: number | null;
   jobDescription?: string | null;
   postedDateText?: string | null;
   resumeUsed?: string | null;
   jobTitle?: string | null;
+  company?: string | null;
   location?: string | null;
+  compensationText?: string | null;
   rawPaste?: string | null;
   rawPasteJd?: string | null;
 }

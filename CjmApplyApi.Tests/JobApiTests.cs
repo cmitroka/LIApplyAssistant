@@ -67,6 +67,7 @@ public class JobApiTests : IAsyncLifetime
         Assert.NotNull(job);
         Assert.Equal("1001", job!.LinkedInJobId);
         Assert.Equal(8, job.Rating);
+        Assert.Null(job.CmScore);
         Assert.True(job.Remote);
         Assert.Equal(42, job.ApplyCount);
         Assert.False(job.Applied);
@@ -79,11 +80,20 @@ public class JobApiTests : IAsyncLifetime
         Assert.Equal("Remote — US", job.Location);
         Assert.Equal("applyCount=1\npostedDateText=4 hours ago\n---\n1 person clicked apply", job.RawPasteJd);
 
+        var setCmScore = await Client.PostAsJsonAsync("/api/jobs/1001", new { cmScore = 87 });
+        Assert.Equal(HttpStatusCode.OK, setCmScore.StatusCode);
+        var withScore = await setCmScore.Content.ReadFromJsonAsync<JobDto>();
+        Assert.Equal(87, withScore!.CmScore);
+
+        var badCmScore = await Client.PostAsJsonAsync("/api/jobs/1001", new { cmScore = 101 });
+        Assert.Equal(HttpStatusCode.BadRequest, badCmScore.StatusCode);
+
         var clearRating = await Client.PostAsJsonAsync("/api/jobs/1001", new { rating = (int?)null });
         Assert.Equal(HttpStatusCode.OK, clearRating.StatusCode);
         var cleared = await clearRating.Content.ReadFromJsonAsync<JobDto>();
         Assert.NotNull(cleared);
         Assert.Null(cleared!.Rating);
+        Assert.Equal(87, cleared.CmScore);
         Assert.True(cleared.Remote);
         Assert.Equal(42, cleared.ApplyCount);
         Assert.Equal("Build things.\nShip often.", cleared.JobDescription);
@@ -212,6 +222,331 @@ public class JobApiTests : IAsyncLifetime
         Assert.Equal("Three", survivor!.JobTitle);
     }
 
+    [Fact]
+    public async Task Get_SlimRatingQueue_FiltersAndOmitsFatFields()
+    {
+        await SeedJobAsync("5001", applied: false, rating: null, remote: true, applyCount: 0);
+        await SeedJobAsync("5002", applied: false, rating: 8, remote: true, applyCount: 0);
+        await SeedJobAsync("5003", applied: false, rating: null, remote: false, applyCount: 0);
+        await Client.PostAsJsonAsync("/api/jobs/5003", new { ignored = true });
+
+        await Client.PostAsJsonAsync("/api/jobs/5001", new
+        {
+            jobDescription = """
+                Requirements
+                - Ship APIs
+                Compensation
+                $150,000 - $170,000
+                Benefits
+                - Free lunch
+                Equal Opportunity
+                We are an Equal Opportunity Employer.
+                """,
+            rawPasteJd = "huge-header-debug-blob",
+            applyCount = 42,
+            postedDateText = "4 hours ago",
+        });
+
+        var list = await Client.GetFromJsonAsync<JsonElement>(
+            "/api/jobs?unrated=true&hasDescription=true&fields=rating&take=50");
+        var jobs = list.GetProperty("jobs").EnumerateArray().ToList();
+        Assert.Contains(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5001");
+        Assert.DoesNotContain(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5002");
+        Assert.DoesNotContain(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5003");
+
+        var one = jobs.Single(j => j.GetProperty("linkedInJobId").GetString() == "5001");
+        Assert.False(one.TryGetProperty("rawPasteJd", out _));
+        Assert.False(one.TryGetProperty("rawPaste", out _));
+        Assert.True(one.TryGetProperty("rating", out var ratingProp));
+        Assert.Equal(JsonValueKind.Null, ratingProp.ValueKind);
+        Assert.Contains("Ship APIs", one.GetProperty("jobDescription").GetString());
+        Assert.DoesNotContain("Free lunch", one.GetProperty("jobDescription").GetString());
+        Assert.Equal(150000, one.GetProperty("compMin").GetInt32());
+        Assert.Equal(170000, one.GetProperty("compMax").GetInt32());
+        Assert.Equal(42, one.GetProperty("applyCount").GetInt32());
+        Assert.False(one.GetProperty("isTopApplicant").GetBoolean());
+        Assert.Equal(
+            DateOnly.FromDateTime(DateTime.Today).ToString("yyyy-MM-dd"),
+            one.GetProperty("postedDate").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(one.GetProperty("jobDescriptionCapturedAt").GetString()));
+
+        var full = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5001");
+        Assert.NotNull(full!.JobDescriptionRaw);
+        Assert.Contains("Free lunch", full.JobDescriptionRaw);
+        Assert.DoesNotContain("Free lunch", full.JobDescription);
+    }
+
+    [Fact]
+    public async Task Get_IdsAndIncludeJd_FiltersAndOmitsDescriptions()
+    {
+        await SeedJobAsync("5101", applied: false, rating: 7, remote: true, applyCount: 3);
+        await SeedJobAsync("5102", applied: false, rating: null, remote: true, applyCount: 1);
+        await Client.PostAsJsonAsync("/api/jobs/5101", new
+        {
+            jobDescription = "Enough text to count as a description for tests.",
+            resumeUsed = "Chris_Mitroka_Resume.pdf",
+        });
+
+        var emptyIds = await Client.GetFromJsonAsync<JsonElement>("/api/jobs?ids=");
+        Assert.Equal(0, emptyIds.GetProperty("count").GetInt32());
+        Assert.Empty(emptyIds.GetProperty("jobs").EnumerateArray());
+
+        var byIds = await Client.GetFromJsonAsync<JsonElement>(
+            "/api/jobs?fields=rating&ids=5101,999999&includeJd=false");
+        Assert.Equal(1, byIds.GetProperty("count").GetInt32());
+        var row = byIds.GetProperty("jobs").EnumerateArray().Single();
+        Assert.Equal("5101", row.GetProperty("linkedInJobId").GetString());
+        Assert.Equal(7, row.GetProperty("rating").GetInt32());
+        Assert.Equal("Chris_Mitroka_Resume.pdf", row.GetProperty("resumeUsed").GetString());
+        Assert.False(row.TryGetProperty("jobDescription", out _));
+        Assert.False(row.TryGetProperty("jobDescriptionRaw", out _));
+
+        var fullNoJd = await Client.GetFromJsonAsync<JsonElement>(
+            "/api/jobs?ids=5101,5102&includeJd=false");
+        Assert.Equal(2, fullNoJd.GetProperty("count").GetInt32());
+        foreach (var job in fullNoJd.GetProperty("jobs").EnumerateArray())
+        {
+            Assert.False(job.TryGetProperty("jobDescription", out _));
+            Assert.False(job.TryGetProperty("jobDescriptionRaw", out _));
+        }
+    }
+
+    [Fact]
+    public async Task Get_TriageView_ReturnsEmptyJdNonIgnored_RegardlessOfRating()
+    {
+        await SeedJobAsync("5201", applied: false, rating: null, remote: true, applyCount: 11);
+        await SeedJobAsync("5202", applied: false, rating: 5, remote: true, applyCount: 2);
+        await SeedJobAsync("5203", applied: false, rating: null, remote: true, applyCount: 9);
+        await SeedJobAsync("5204", applied: false, rating: null, remote: true, applyCount: 4);
+        await Client.PostAsJsonAsync("/api/jobs/5201", new
+        {
+            jobTitle = "Has Jd",
+            jobDescription = "Enough text to count as a description for tests.",
+        });
+        await Client.PostAsJsonAsync("/api/jobs/5202", new { jobTitle = "Rated Empty Jd" });
+        await Client.PostAsJsonAsync("/api/jobs/5203", new { ignored = true, jobTitle = "Ignored Empty Jd" });
+        await Client.PostAsJsonAsync("/api/jobs/5204", new { jobTitle = "Triage Target" });
+
+        var conflict = await Client.GetAsync("/api/jobs?view=triage&fields=rating");
+        Assert.Equal(HttpStatusCode.BadRequest, conflict.StatusCode);
+
+        var badView = await Client.GetAsync("/api/jobs?view=nope");
+        Assert.Equal(HttpStatusCode.BadRequest, badView.StatusCode);
+
+        var triage = await Client.GetFromJsonAsync<JsonElement>("/api/jobs?view=triage");
+        var jobs = triage.GetProperty("jobs").EnumerateArray().ToList();
+        Assert.DoesNotContain(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5201");
+        Assert.Contains(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5202");
+        Assert.DoesNotContain(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5203");
+        Assert.Contains(jobs, j => j.GetProperty("linkedInJobId").GetString() == "5204");
+
+        var ratedEmpty = jobs.Single(j => j.GetProperty("linkedInJobId").GetString() == "5202");
+        Assert.Equal("Rated Empty Jd", ratedEmpty.GetProperty("jobTitle").GetString());
+        Assert.Equal(2, ratedEmpty.GetProperty("applyCount").GetInt32());
+        Assert.False(ratedEmpty.TryGetProperty("jobDescription", out _));
+        Assert.False(ratedEmpty.TryGetProperty("company", out _));
+        Assert.Equal(3, ratedEmpty.EnumerateObject().Count());
+
+        var one = jobs.Single(j => j.GetProperty("linkedInJobId").GetString() == "5204");
+        Assert.Equal("Triage Target", one.GetProperty("jobTitle").GetString());
+        Assert.Equal(4, one.GetProperty("applyCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Import_DoesNotUnignore_OrClearAppliedRatingResume()
+    {
+        await SeedJobAsync("5401", applied: true, rating: 8, remote: true, applyCount: 3);
+        await Client.PostAsJsonAsync("/api/jobs/5401", new
+        {
+            ignored = true,
+            ignoredReason = "title triage",
+            ignoredBy = "agent",
+            resumeUsed = "Chris_Mitroka_Resume.pdf",
+        });
+
+        var import = await Client.PostAsJsonAsync("/api/jobs/import", new
+        {
+            jobs = new[]
+            {
+                new
+                {
+                    linkedInJobId = "5401",
+                    jobTitle = "Reimported Title",
+                    company = "Reimported Co",
+                    location = "Austin, TX",
+                    applied = false,
+                    ignored = false,
+                    rating = (int?)null,
+                    applyCount = 17,
+                },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, import.StatusCode);
+
+        var job = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5401");
+        Assert.Equal("Reimported Title", job!.JobTitle);
+        Assert.Equal("Reimported Co", job.Company);
+        Assert.Equal(17, job.ApplyCount);
+        Assert.True(job.Ignored);
+        Assert.Equal("title triage", job.IgnoredReason);
+        Assert.Equal("agent", job.IgnoredBy);
+        Assert.True(job.Applied);
+        Assert.Equal(8, job.Rating);
+        Assert.Equal("Chris_Mitroka_Resume.pdf", job.ResumeUsed);
+    }
+
+    [Fact]
+    public async Task BulkIgnore_ThenReimport_ExcludesFromTriage()
+    {
+        await SeedJobAsync("5501", applied: false, rating: null, remote: true, applyCount: 6);
+        await Client.PostAsJsonAsync("/api/jobs/5501", new { jobTitle = "Will Ignore" });
+
+        var before = await Client.GetFromJsonAsync<JsonElement>("/api/jobs?view=triage");
+        Assert.Contains(
+            before.GetProperty("jobs").EnumerateArray(),
+            j => j.GetProperty("linkedInJobId").GetString() == "5501");
+
+        var ignore = await Client.PostAsJsonAsync("/api/jobs/ignore", new
+        {
+            ids = new[] { "5501" },
+            reason = "title triage",
+            ignoredBy = "agent",
+        });
+        Assert.Equal(HttpStatusCode.OK, ignore.StatusCode);
+
+        var reimport = await Client.PostAsJsonAsync("/api/jobs/import", new
+        {
+            jobs = new[]
+            {
+                new
+                {
+                    linkedInJobId = "5501",
+                    jobTitle = "Still Ignored After Import",
+                    company = "Seed Co",
+                    applyCount = 99,
+                },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, reimport.StatusCode);
+
+        var persisted = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5501");
+        Assert.True(persisted!.Ignored);
+        Assert.Equal("Still Ignored After Import", persisted.JobTitle);
+        Assert.Equal(99, persisted.ApplyCount);
+
+        var after = await Client.GetFromJsonAsync<JsonElement>("/api/jobs?view=triage");
+        Assert.DoesNotContain(
+            after.GetProperty("jobs").EnumerateArray(),
+            j => j.GetProperty("linkedInJobId").GetString() == "5501");
+    }
+
+    [Fact]
+    public async Task Post_BulkIgnore_ClassifiesIds_AndPersistsReason()
+    {
+        await SeedJobAsync("5301", applied: false, rating: null, remote: true, applyCount: 0);
+        await SeedJobAsync("5302", applied: true, rating: null, remote: true, applyCount: 0);
+        await SeedJobAsync("5303", applied: false, rating: null, remote: true, applyCount: 0);
+        await Client.PostAsJsonAsync("/api/jobs/5303", new { ignored = true });
+
+        var badBy = await Client.PostAsJsonAsync("/api/jobs/ignore", new
+        {
+            ids = new[] { "5301" },
+            ignoredBy = "bot",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badBy.StatusCode);
+
+        var response = await Client.PostAsJsonAsync("/api/jobs/ignore", new
+        {
+            ids = new[] { "5301", "5302", "5303", "5309" },
+            reason = "title triage: too many applicants",
+            ignoredBy = "agent",
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, body.GetProperty("ignored").GetInt32());
+        Assert.Equal(2, body.GetProperty("skipped").GetInt32());
+        Assert.Equal(1, body.GetProperty("notFound").GetInt32());
+
+        var ignored = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5301");
+        Assert.True(ignored!.Ignored);
+        Assert.Equal("title triage: too many applicants", ignored.IgnoredReason);
+        Assert.Equal("agent", ignored.IgnoredBy);
+
+        var applied = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5302");
+        Assert.True(applied!.Applied);
+        Assert.False(applied.Ignored);
+
+        var already = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5303");
+        Assert.True(already!.Ignored);
+
+        var second = await Client.PostAsJsonAsync("/api/jobs/ignore", new
+        {
+            ids = new[] { "5301", "5302", "5303", "5309" },
+            reason = "should not overwrite",
+            ignoredBy = "user",
+        });
+        var secondBody = await second.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(0, secondBody.GetProperty("ignored").GetInt32());
+        Assert.Equal(3, secondBody.GetProperty("skipped").GetInt32());
+        Assert.Equal(1, secondBody.GetProperty("notFound").GetInt32());
+
+        ignored = await Client.GetFromJsonAsync<JobDto>("/api/jobs/5301");
+        Assert.Equal("title triage: too many applicants", ignored!.IgnoredReason);
+        Assert.Equal("agent", ignored.IgnoredBy);
+    }
+
+    [Fact]
+    public async Task Retrim_ReturnsLengthStats_AndPreservesPay()
+    {
+        await SeedJobAsync("7001", applied: false, rating: null, remote: true, applyCount: 0);
+        await Client.PostAsJsonAsync("/api/jobs/7001", new
+        {
+            jobDescription = """
+                Requirements
+                - Ship APIs
+                The anticipated base pay range for this position is :: $149,000 USD - $175,000 USD
+                Benefits
+                - Free lunch
+                - 401(k)
+                Equal Opportunity
+                We are an Equal Opportunity Employer.
+                """,
+        });
+
+        var response = await Client.PostAsync("/api/jobs/retrim", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("scanned").GetInt32() >= 1);
+        Assert.True(body.GetProperty("avgLengthBefore").GetDouble() > 0);
+        Assert.True(body.GetProperty("avgLengthAfter").GetDouble() > 0);
+        Assert.True(body.GetProperty("avgLengthAfter").GetDouble() <= body.GetProperty("avgLengthBefore").GetDouble());
+
+        var job = await Client.GetFromJsonAsync<JobDto>("/api/jobs/7001");
+        Assert.Contains("$149,000", job!.JobDescription);
+        Assert.DoesNotContain("Free lunch", job.JobDescription);
+        Assert.Contains("Free lunch", job.JobDescriptionRaw);
+        Assert.Equal(149000, job.CompMin);
+        Assert.Equal(175000, job.CompMax);
+    }
+
+    [Fact]
+    public async Task IgnoreWithoutDescription_MarksOnlyEmptyJdRows()
+    {
+        await SeedJobAsync("6001", applied: false, rating: null, remote: true, applyCount: 0);
+        await SeedJobAsync("6002", applied: false, rating: null, remote: true, applyCount: 0);
+        await Client.PostAsJsonAsync("/api/jobs/6002", new { jobDescription = "Enough text to count as a description for tests." });
+
+        var response = await Client.PostAsync("/api/jobs/ignore-without-description", null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(body.GetProperty("ignored").GetInt32() >= 1);
+
+        var empty = await Client.GetFromJsonAsync<JobDto>("/api/jobs/6001");
+        var withDesc = await Client.GetFromJsonAsync<JobDto>("/api/jobs/6002");
+        Assert.True(empty!.Ignored);
+        Assert.False(withDesc!.Ignored);
+    }
+
     private HttpClient Client => _client ?? throw new InvalidOperationException("Client not initialized");
 
     private async Task SeedJobAsync(string id, bool applied, int? rating, bool remote, int applyCount)
@@ -294,6 +629,63 @@ public class JobStoreUpsertTests
     }
 
     [Fact]
+    public async Task UpsertMany_NeverClearsIgnoredOrUserState()
+    {
+        var dbPath = Path.Combine(Path.GetTempPath(), $"cjm-apply-store-{Guid.NewGuid():N}.db");
+        try
+        {
+            JobStore.EnsureSchema(dbPath);
+
+            await JobStore.UpsertManyAsync(dbPath,
+            [
+                new JobDto
+                {
+                    LinkedInJobId = "77",
+                    JobTitle = "Engineer",
+                    Company = "Acme",
+                    Applied = true,
+                    Ignored = true,
+                    IgnoredReason = "title triage",
+                    IgnoredBy = "agent",
+                    Rating = 7,
+                    ResumeUsed = "resume.pdf",
+                    ApplyCount = 2,
+                },
+            ]);
+
+            await JobStore.UpsertManyAsync(dbPath,
+            [
+                new JobDto
+                {
+                    LinkedInJobId = "77",
+                    JobTitle = "Senior Engineer",
+                    Company = "Acme",
+                    Applied = false,
+                    Ignored = false,
+                    Rating = null,
+                    ResumeUsed = null,
+                    ApplyCount = 40,
+                },
+            ]);
+
+            var job = await JobStore.GetAsync(dbPath, "77");
+            Assert.NotNull(job);
+            Assert.Equal("Senior Engineer", job!.JobTitle);
+            Assert.Equal(40, job.ApplyCount);
+            Assert.True(job.Ignored);
+            Assert.Equal("title triage", job.IgnoredReason);
+            Assert.Equal("agent", job.IgnoredBy);
+            Assert.True(job.Applied);
+            Assert.Equal(7, job.Rating);
+            Assert.Equal("resume.pdf", job.ResumeUsed);
+        }
+        finally
+        {
+            try { File.Delete(dbPath); } catch { /* ignore */ }
+        }
+    }
+
+    [Fact]
     public async Task Update_ReturnsNull_WhenMissing()
     {
         var dbPath = Path.Combine(Path.GetTempPath(), $"cjm-apply-store-{Guid.NewGuid():N}.db");
@@ -309,6 +701,8 @@ public class JobStoreUpsertTests
                 applyCount: null,
                 hasRating: false,
                 rating: null,
+                hasCmScore: false,
+                cmScore: null,
                 hasJobDescription: false,
                 jobDescription: null);
             Assert.Null(updated);

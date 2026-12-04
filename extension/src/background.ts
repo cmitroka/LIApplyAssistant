@@ -142,6 +142,8 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
     jobDescription: string;
     jobTitle: string | null;
     company: string | null;
+    location: string | null;
+    compensationText: string | null;
     postedDateText: string | null;
     applyCount: number | null;
     remote: boolean | null;
@@ -158,6 +160,9 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
     jobDescription: string;
     rawPasteJd: string;
     jobTitle?: string;
+    company?: string;
+    location?: string;
+    compensationText?: string;
     postedDateText?: string;
     applyCount?: number;
     remote?: boolean;
@@ -166,6 +171,11 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
     rawPasteJd: detail.rawPasteJd?.trim() || 'RawPasteJD',
   };
   if (detail.jobTitle?.trim()) patch.jobTitle = detail.jobTitle.trim();
+  if (detail.company?.trim()) patch.company = detail.company.trim();
+  if (detail.location?.trim()) patch.location = detail.location.trim();
+  if (detail.compensationText?.trim()) {
+    patch.compensationText = detail.compensationText.trim();
+  }
   if (detail.postedDateText) patch.postedDateText = detail.postedDateText;
   if (detail.applyCount != null && Number.isFinite(detail.applyCount)) {
     patch.applyCount = detail.applyCount;
@@ -189,6 +199,8 @@ async function handleSaveOpenDescription(tab: chrome.tabs.Tab): Promise<Extensio
           linkedInJobId: detail.linkedInJobId,
           jobTitle: title,
           company,
+          location: detail.location?.trim() || null,
+          compensationText: detail.compensationText?.trim() || null,
           viewed: true,
           isTopApplicant: false,
           applied: false,
